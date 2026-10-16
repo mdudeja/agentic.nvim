@@ -206,6 +206,19 @@ end
 --- Echoes a sent prompt, followed by a dim line listing what was attached.
 --- Always starts a new `## You` section and returns its header row
 --- (0-based), which anchors the turn (e.g. its checkpoint).
+--- First line of `text`, with ` …` marking anything dropped after it.
+--- Buffer lines can't contain newlines (e.g. a multi-line shell command title).
+---@param text string
+---@return string
+local function one_line(text)
+  local trimmed = tostring(text):gsub("^%s+", ""):gsub("%s+$", "")
+  local first, rest = trimmed:match("^([^\n]*)\n(.*)$")
+  if not first then
+    return trimmed
+  end
+  return first:gsub("%s+$", "") .. (rest:find("%S") and " …" or "")
+end
+
 ---@param bufnr integer
 ---@param text string
 ---@param contexts table[]?
@@ -300,7 +313,7 @@ function M.tool_call(bufnr, update)
   end
   local status = update.status or "pending"
   local icon = status == "completed" and "✔" or (status == "failed" and "✖" or "⚙")
-  local line = string.format("%s %s [%s]", icon, title, status)
+  local line = string.format("%s %s [%s]", icon, one_line(title), status)
 
   if id and st.tool_lines[id] then
     vim.api.nvim_buf_set_lines(bufnr, st.tool_lines[id], st.tool_lines[id] + 1, false, { line })
@@ -321,7 +334,7 @@ function M.plan(bufnr, update)
   append_lines(bufnr, { "", headers.plan }, hl.meta)
   for _, entry in ipairs(update.entries or {}) do
     local box = entry.status == "completed" and "[x]" or (entry.status == "in_progress" and "[~]" or "[ ]")
-    append_lines(bufnr, { string.format("%s %s", box, entry.content or "") }, hl.plan)
+    append_lines(bufnr, { string.format("%s %s", box, one_line(entry.content or "")) }, hl.plan)
   end
 end
 

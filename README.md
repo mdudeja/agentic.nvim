@@ -337,11 +337,14 @@ plus a clickable `󰓛 stop` button while a turn runs.
 
 ## NES (Next Edit Suggestions)
 
-Server-side NES (`client/nes_*`) is **not** wired up yet. Copilot NES works
-independently of agentic.nvim through
-[copilot-lsp](https://github.com/copilotlsp-nvim/copilot-lsp), set up in your own
-config. Server NES will be added in a later phase once the capability is
-confirmed across providers.
+NES (`client/nes_*`) is wired up in `agentic-acp-server`, but none of the
+supported providers offer NES in ACP mode yet. The frontend (this plugin) will
+use it once at least one provider does.
+
+Until then, Copilot NES works independently of agentic.nvim through
+[sidekick.nvim](https://github.com/folke/sidekick.nvim), set up in your own
+config. Only sidekick's NES is needed alongside agentic; its AI CLI features are
+optional, and its suggested `<leader>a…` keymaps overlap agentic's.
 
 ## Development
 
