@@ -91,6 +91,34 @@ describe("review", function()
     assert.is_true(vim.tbl_contains(review_lines(), "+five"))
   end)
 
+  it("shows whole files, where unchanged lines belong to no hunk", function()
+    review.open("sha1")
+    local lines = review_lines()
+    local first = assert(vim.fn.index(lines, "diff a.txt (modified, +2/-1)")) + 2
+    assert.are.same(
+      { " one", "@@ -2 +2,1 @@", "-two", "+TWO", " three", " four", "@@ -5 +5,1 @@", "+five" },
+      vim.list_slice(lines, first, first + 7)
+    )
+
+    vim.api.nvim_win_set_cursor(0, { first, 0 })
+    vim.api.nvim_feedkeys("r", "x", false)
+    assert.are.same({ "one", "TWO", "three", "four", "five" }, vim.fn.readfile(root .. "/a.txt"))
+
+    -- Compact view: context is clipped to the lines around each hunk.
+    vim.fn.writefile({ "one", "TWO", "three", "four", "five", "six", "seven", "eight" }, root .. "/a.txt")
+    review.refresh()
+    vim.api.nvim_feedkeys("]h", "x", false)
+    vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
+    assert.are.equal("@@ -2 +2,1 @@", vim.api.nvim_get_current_line())
+    lines = review_lines()
+    first = vim.fn.index(lines, "diff a.txt (modified, +2/-1)") + 2
+    assert.are.same(
+      { " one", "@@ -2 +2,1 @@", "-two", "+TWO", " three", " four", "@@ -5 +5,4 @@" },
+      vim.list_slice(lines, first, first + 6)
+    )
+    vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
+  end)
+
   it("accepting hides a hunk and leaves the file alone", function()
     review.open("sha1")
     vim.api.nvim_feedkeys("a", "x", false)

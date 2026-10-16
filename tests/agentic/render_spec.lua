@@ -106,3 +106,45 @@ describe("render content blocks", function()
     assert.is_truthy(res.str:find("93% · $0.18", 1, true))
   end)
 end)
+
+describe("render thought folds", function()
+  local render
+  local bufnr
+
+  before_each(function()
+    package.loaded["agentic.ui.render"] = nil
+    require("agentic.config").setup({})
+    require("agentic.state").setup()
+    render = require("agentic.ui.render")
+    bufnr = vim.api.nvim_create_buf(false, true)
+    render.reset(bufnr)
+  end)
+
+  local function chunk(text, kind)
+    render.session_update(bufnr, { sessionUpdate = kind, content = { type = "text", text = text } })
+  end
+
+  it("folds each thinking section, closed, in the transcript window", function()
+    chunk("Hello", "agent_message_chunk")
+    chunk("let me think\nabout", "agent_thought_chunk")
+    chunk(" this\n", "agent_thought_chunk")
+    chunk("Done", "agent_message_chunk")
+    chunk("again", "agent_thought_chunk")
+
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    local header = vim.fn.index(lines, "## Thinking")
+    assert.are.same({ header, header + 3 }, render.thought_at(bufnr, header + 1))
+    assert.are.equal("", lines[header + 4])
+    assert.is_nil(render.thought_at(bufnr, header + 4))
+
+    vim.api.nvim_set_current_buf(bufnr)
+    local win = vim.api.nvim_get_current_win()
+    render.setup_folds(win)
+    vim.cmd("normal! zx")
+    assert.are.equal(header + 1, vim.fn.foldclosed(header + 2))
+    assert.are.equal(header + 4, vim.fn.foldclosedend(header + 2))
+    assert.are.equal(-1, vim.fn.foldclosed(header + 5))
+    local last = vim.api.nvim_buf_line_count(bufnr)
+    assert.are_not.equal(-1, vim.fn.foldclosed(last))
+  end)
+end)

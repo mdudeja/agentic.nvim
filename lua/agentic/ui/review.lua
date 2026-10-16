@@ -8,6 +8,7 @@
 ---   a / r   accept / reject the hunk under the cursor
 ---   A / R   accept / reject the whole file
 ---   ]h [h   next / previous hunk;  ]f [f  next / previous file
+---   <Tab>   switch between whole files and hunks with a little context
 ---   <CR>    open the file beside its checkpoint version in diff mode
 ---   <C-l>   reload the list from the server;  q  close
 ---
@@ -22,8 +23,12 @@ local api = require("agentic.rpc.api")
 local util = require("agentic.util")
 local checkpoints = require("agentic.checkpoints")
 
---- Unchanged lines shown around each hunk.
+--- Unchanged lines shown around each hunk in the compact view.
 local CONTEXT = 2
+
+--- Whether the review shows whole files (the default) or just the hunks with
+--- `CONTEXT` lines around them. Toggled with `<Tab>`; kept across reviews.
+local full = true
 
 ---@type table<string, string|false> "<sha>\0<path>" -> content at the checkpoint (false: none)
 local bases = {}
@@ -167,9 +172,13 @@ end
 --- Renders the review into `st.buf`, keeping the cursor near where it was.
 ---@param st Agentic.review.state
 local function render(st)
+  local has_win = st.win and vim.api.nvim_win_is_valid(st.win)
+  local was_on_hunk = has_win and (st.rows[vim.api.nvim_win_get_cursor(st.win)[1] - 1] or {}).hunk ~= nil
   local lines = {
     "# " .. st.title,
-    "a/r accept/reject hunk · A/R whole file · ]h [h hunks · ]f [f files · <CR> diff split · q close",
+    "a/r accept/reject hunk · A/R whole file · ]h [h hunks · ]f [f files · <Tab> "
+      .. (full and "hunks only" or "whole files")
+      .. " · <CR> diff split · q close",
   }
   st.rows, st.hunk_rows, st.file_rows = {}, {}, {}
 
@@ -184,26 +193,45 @@ local function render(st)
       st.file_rows[#st.file_rows + 1] = #lines - 1
 
       local now = M.current_lines(file.abs) or {}
-      for _, h in ipairs(hunks) do
+      local context = full and math.huge or CONTEXT
+      -- Last line of `now` shown so far: context never repeats, nor runs
+      -- into the next hunk's changes.
+      local shown = 0
+      ---@param from integer
+      ---@param to integer
+      ---@param owner { file: Agentic.review.file, hunk?: Agentic.review.hunk }?
+      local function unchanged(from, to, owner)
+        for i = math.max(from, shown + 1), to do
+          lines[#lines + 1] = " " .. now[i]
+          st.rows[#lines - 1] = owner
+          shown = i
+        end
+      end
+      for k, h in ipairs(hunks) do
         local first = h.b_count > 0 and h.b or h.b + 1
+        -- Whole files: unchanged lines belong to no hunk, so `a`/`r` there
+        -- do nothing. Compact: context counts as part of its hunk.
+        local owner = not full and { file = file, hunk = h } or nil
+        unchanged(first - context, first - 1, owner)
         lines[#lines + 1] = string.format("@@ -%d +%d,%d @@", first, first, h.b_count)
         local hunk_row = #lines - 1
-        for i = math.max(1, first - CONTEXT), first - 1 do
-          lines[#lines + 1] = " " .. now[i]
-        end
         for _, l in ipairs(h.old) do
           lines[#lines + 1] = "-" .. l
         end
         for _, l in ipairs(h.new) do
           lines[#lines + 1] = "+" .. l
         end
-        for i = first + h.b_count, math.min(#now, first + h.b_count + CONTEXT - 1) do
-          lines[#lines + 1] = " " .. now[i]
-        end
         for row = hunk_row, #lines - 1 do
           st.rows[row] = { file = file, hunk = h }
         end
+        shown = first + h.b_count - 1
+        local next_hunk = hunks[k + 1]
+        local limit = next_hunk and ((next_hunk.b_count > 0 and next_hunk.b or next_hunk.b + 1) - 1) or #now
+        unchanged(first + h.b_count, math.min(limit, first + h.b_count + context - 1), owner)
         st.hunk_rows[#st.hunk_rows + 1] = hunk_row
+      end
+      if full and #hunks > 0 then
+        unchanged(shown + 1, #now, nil)
       end
     end
   end
@@ -216,9 +244,21 @@ local function render(st)
   vim.bo[st.buf].modifiable = true
   vim.api.nvim_buf_set_lines(st.buf, 0, -1, false, lines)
   vim.bo[st.buf].modifiable = false
-  if st.win and vim.api.nvim_win_is_valid(st.win) then
-    local row = vim.api.nvim_win_get_cursor(st.win)[1]
-    pcall(vim.api.nvim_win_set_cursor, st.win, { math.min(row, #lines), 0 })
+  if has_win then
+    local row = math.min(vim.api.nvim_win_get_cursor(st.win)[1], #lines)
+    -- After resolving a hunk, move on to the next one (in the whole-file
+    -- view the row it was on is now an unchanged line).
+    if was_on_hunk and not (st.rows[row - 1] or {}).hunk and #st.hunk_rows > 0 then
+      local next_row = st.hunk_rows[#st.hunk_rows]
+      for _, r in ipairs(st.hunk_rows) do
+        if r >= row - 1 then
+          next_row = r
+          break
+        end
+      end
+      row = next_row + 1
+    end
+    pcall(vim.api.nvim_win_set_cursor, st.win, { row, 0 })
   end
 end
 
@@ -398,6 +438,19 @@ local function set_keys(st)
   map("[f", function()
     jump(st.file_rows, -1)
   end, "Previous file")
+  map("<Tab>", function()
+    -- Stay on the same hunk: rows move when the context changes.
+    local at = at_cursor()
+    local key = at and at.hunk and at.hunk.key
+    full = not full
+    render(st)
+    for _, row in ipairs(st.hunk_rows) do
+      if key and st.rows[row].hunk.key == key then
+        vim.api.nvim_win_set_cursor(st.win, { row + 1, 0 })
+        return
+      end
+    end
+  end, "Whole files / hunks only")
   map("<CR>", on(nil, M.open_split), "Diff against checkpoint")
   map("<C-l>", function()
     M.open(st.sha, st.title)

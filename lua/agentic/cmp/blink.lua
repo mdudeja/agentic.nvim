@@ -58,6 +58,22 @@ local function command_items(ctx)
   return items
 end
 
+--- Whether the menu should open by itself: only while the cursor is in an
+--- `@mention` or a leading `/command`, not for ordinary words.
+---@param line string? current line (defaults to the cursor's)
+---@param cursor integer[]? `{ row, col }` (defaults to the cursor)
+---@return boolean
+function M.auto_show(line, cursor)
+  line = line or vim.api.nvim_get_current_line()
+  cursor = cursor or vim.api.nvim_win_get_cursor(0)
+  local before = line:sub(1, cursor[2])
+  if cursor[1] == 1 and before:match("^/%S*$") then
+    return true
+  end
+  local at = before:match(".*()@%S*$")
+  return at ~= nil and (at == 1 or before:sub(at - 1, at - 1):match("%s") ~= nil)
+end
+
 ---@return string[]
 function M:_files()
   local now = vim.uv.now()

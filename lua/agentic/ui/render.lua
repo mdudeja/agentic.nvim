@@ -6,7 +6,7 @@
 ---@class Agentic.ui.render
 local M = {}
 
----@type table<integer, { role: string?, tool_lines: table<string, integer>, targets: table<integer, Agentic.render.target>, tool_titles: table<string, string>? }>
+---@type table<integer, { role: string?, tool_lines: table<string, integer>, targets: table<integer, Agentic.render.target>, tool_titles: table<string, string>?, thoughts: integer[][] }>
 local buffers = {}
 
 local headers = {
@@ -34,7 +34,7 @@ local hl = {
 local function ensure(bufnr)
   local st = buffers[bufnr]
   if not st then
-    st = { role = nil, tool_lines = {}, targets = {} }
+    st = { role = nil, tool_lines = {}, targets = {}, thoughts = {} }
     buffers[bufnr] = st
     vim.api.nvim_buf_clear_namespace(bufnr, vim.api.nvim_create_namespace("agentic_render"), 0, -1)
   end
@@ -75,7 +75,7 @@ end
 
 ---@param bufnr integer
 function M.reset(bufnr)
-  buffers[bufnr] = { role = nil, tool_lines = {}, targets = {} }
+  buffers[bufnr] = { role = nil, tool_lines = {}, targets = {}, thoughts = {} }
   vim.api.nvim_buf_clear_namespace(bufnr, vim.api.nvim_create_namespace("agentic_render"), 0, -1)
   vim.api.nvim_buf_clear_namespace(bufnr, vim.api.nvim_create_namespace("agentic_hint"), 0, -1)
 end
@@ -91,6 +91,12 @@ function M.append_text(bufnr, role, text)
   local st = ensure(bufnr)
 
   if st.role ~= role then
+    if role == "thought" then
+      -- Recorded before writing so the foldexpr sees the range right away:
+      -- the header and its first content line (0-based).
+      local header = vim.api.nvim_buf_line_count(bufnr) + 1
+      st.thoughts[#st.thoughts + 1] = { header, header + 1 }
+    end
     append_lines(bufnr, { "", headers[role] or ("## " .. role) }, hl.meta)
     -- Start an empty content line to stream into.
     append_lines(bufnr, { "" })
@@ -100,6 +106,9 @@ function M.append_text(bufnr, role, text)
 
   local segments = vim.split(text, "\n", { plain = true })
   local count = vim.api.nvim_buf_line_count(bufnr)
+  if role == "thought" then
+    st.thoughts[#st.thoughts][2] = count - 1 + #segments - 1
+  end
   local last = vim.api.nvim_buf_get_lines(bufnr, count - 1, count, false)[1] or ""
   vim.api.nvim_buf_set_lines(bufnr, count - 1, count, false, { last .. segments[1] })
   if #segments > 1 then
@@ -455,6 +464,77 @@ function M._chunk_text(update)
     end
   end
   return update.text or ""
+end
+
+--- The `## Thinking` section containing `row` (0-based), as `{ first, last }`.
+---@param bufnr integer
+---@param row integer
+---@return integer[]?
+function M.thought_at(bufnr, row)
+  local list = buffers[bufnr] and buffers[bufnr].thoughts or {}
+  -- Sections are appended in order and never overlap: binary search.
+  local lo, hi = 1, #list
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local range = list[mid]
+    if row < range[1] then
+      hi = mid - 1
+    elseif row > range[2] then
+      lo = mid + 1
+    else
+      return range
+    end
+  end
+end
+
+--- `foldexpr` for the transcript window: each `## Thinking` section is a
+--- fold (closed by `foldlevel=0`, toggled with `za` or `<CR>`).
+---@return string
+function M.foldexpr()
+  local row = vim.v.lnum - 1
+  local range = M.thought_at(vim.api.nvim_get_current_buf(), row)
+  if not range then
+    return "0"
+  end
+  return row == range[1] and ">1" or "1"
+end
+
+--- `foldtext`: `󰛨 Thinking  <first line…>  (N lines)`.
+---@return table
+function M.foldtext()
+  local first, last = vim.v.foldstart, vim.v.foldend
+  local preview = ""
+  for _, line in ipairs(vim.api.nvim_buf_get_lines(0, first, math.min(last, first + 20), false)) do
+    if line:find("%S") then
+      preview = vim.trim(line)
+      break
+    end
+  end
+  local width = vim.api.nvim_win_get_width(0) - 30
+  if vim.fn.strdisplaywidth(preview) > width then
+    preview = vim.fn.strcharpart(preview, 0, math.max(width, 0)) .. "…"
+  end
+  return {
+    { "󰛨 Thinking  ", hl.meta },
+    { preview, hl.thought },
+    { string.format("  (%d lines)", last - first), hl.meta },
+  }
+end
+
+--- Window options that fold the thinking sections of the transcript.
+---@param winnr integer
+function M.setup_folds(winnr)
+  local wo = vim.wo[winnr]
+  wo.foldmethod = "expr"
+  wo.foldexpr = "v:lua.require'agentic.ui.render'.foldexpr()"
+  wo.foldtext = "v:lua.require'agentic.ui.render'.foldtext()"
+  wo.foldlevel = 0
+  wo.foldenable = true
+  wo.foldcolumn = "0"
+  local fillchars = wo.fillchars
+  if not fillchars:find("fold:") then
+    wo.fillchars = fillchars == "" and "fold: " or (fillchars .. ",fold: ")
+  end
 end
 
 --- Defines highlight groups used by the transcript.

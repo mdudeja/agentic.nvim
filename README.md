@@ -190,6 +190,7 @@ Keys in the review window:
 | `a` / `r` | Accept / reject the hunk under the cursor |
 | `A` / `R` | Accept / reject the whole file |
 | `]h` `[h` / `]f` `[f` | Next / previous hunk / file |
+| `<Tab>` | Switch between whole files (the default: every line, changes marked `-`/`+`) and just the hunks with 2 lines of context |
 | `<CR>` | Open the file in a new tab beside its checkpoint version, in diff mode (`do`, `dp`, `]c`; `q` in the checkpoint side closes the tab) |
 | `<C-l>` | Reload the list from the server |
 | `q` / `<Esc>` | Close |
@@ -304,8 +305,9 @@ lua/agentic/
 `import = "agentic.deps"` they extend these plugins when you already have them:
 
 - **blink.cmp**: registers the `agentic` source and limits the composer
-  (`agentic_input`) to `{ "agentic", "buffer" }`. The menu auto-opens in the
-  composer even if you keep `auto_show = false` elsewhere.
+  (`agentic_input`) to `{ "agentic", "buffer" }`. In the composer the menu
+  auto-opens only while typing an `@` mention or a leading `/` command, even if
+  you keep `auto_show = false` elsewhere; ordinary words don't pop it up.
 - **edgy.nvim**: docks the transcript and composer in the right edgebar.
 - **lualine.nvim**: enables the `agentic` extension. It draws the statusline
   (title · provider · model · mode · contexts · status · session) and a header
@@ -323,6 +325,10 @@ sources = {
   providers = { agentic = { name = "Agentic", module = "agentic.cmp.blink" } },
   per_filetype = { agentic_input = { "agentic", "buffer" } },
 }
+-- in the composer, open the menu by itself only for `@` / `/` (manual elsewhere)
+completion = { menu = { auto_show = function()
+  return vim.bo.filetype == "agentic_input" and require("agentic.cmp.blink").auto_show()
+end } }
 -- lualine
 extensions = { "agentic" }
 -- or place components anywhere:

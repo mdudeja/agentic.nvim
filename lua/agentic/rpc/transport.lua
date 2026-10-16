@@ -11,6 +11,36 @@
 ---@field shutdown? fun(self: Agentic.rpc.Transport, timeout_ms: integer) -- graceful close; falls back to `close`
 local M = {}
 
+--- Wraps `on_line` as a job `on_stdout` callback. Neovim splits output on
+--- newlines but chunks it arbitrarily: the last item of each callback is a
+--- partial line continued by the first item of the next one (`{""}` at EOF).
+--- Large messages (e.g. a replayed session history) span several chunks.
+---@param on_line fun(line: string)
+---@return fun(job: integer, data: string[]?)
+function M.line_splitter(on_line)
+  local partial = ""
+  return function(_, data)
+    if not data then
+      return
+    end
+    if #data == 1 and data[1] == "" then
+      -- EOF: flush a final line that had no trailing newline.
+      if partial ~= "" then
+        on_line(partial)
+      end
+      partial = ""
+      return
+    end
+    data[1] = partial .. data[1]
+    partial = table.remove(data)
+    for _, line in ipairs(data) do
+      if line ~= "" then
+        on_line(line)
+      end
+    end
+  end
+end
+
 ---@class Agentic.rpc.transport.Stdio: Agentic.rpc.Transport
 ---@field cmd string[]
 ---@field cwd string
@@ -41,16 +71,9 @@ function Stdio:open()
     rpc = false,
     stdout_buffered = false,
     stderr_buffered = true,
-    on_stdout = function(_, data)
-      if not data then
-        return
-      end
-      for _, line in ipairs(data) do
-        if line ~= "" then
-          self.on_line(line)
-        end
-      end
-    end,
+    on_stdout = M.line_splitter(function(line)
+      self.on_line(line)
+    end),
     on_stderr = function(_, data)
       if not data then
         return

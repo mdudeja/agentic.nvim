@@ -24,13 +24,14 @@ return {
       opts.sources.per_filetype = opts.sources.per_filetype or {}
       opts.sources.per_filetype.agentic_input = { "agentic", "buffer" }
 
-      -- The menu is manual elsewhere; in the composer it opens on `@`.
+      -- In the composer the menu opens by itself only for `@` mentions and
+      -- leading `/` commands; elsewhere the user's setting applies.
       opts.completion = opts.completion or {}
       opts.completion.menu = opts.completion.menu or {}
       local auto_show = opts.completion.menu.auto_show
       opts.completion.menu.auto_show = function(ctx, items)
         if vim.bo.filetype == "agentic_input" then
-          return true
+          return require("agentic.cmp.blink").auto_show()
         end
         if type(auto_show) == "function" then
           return auto_show(ctx, items)

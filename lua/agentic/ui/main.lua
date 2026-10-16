@@ -69,12 +69,18 @@ function M.new(opts)
       vim.wo[winnr].spell = false
       vim.wo[winnr].list = false
       vim.wo[winnr].winfixwidth = true
+      require("agentic.ui.render").setup_folds(winnr)
     end
   end
 
   if not vim.b[bufnr].agentic_keys then
     vim.b[bufnr].agentic_keys = true
-    vim.keymap.set("n", "<CR>", M.activate, { buffer = bufnr, desc = "Agentic: Roll back / review / open file" })
+    vim.keymap.set(
+      "n",
+      "<CR>",
+      M.activate,
+      { buffer = bufnr, desc = "Agentic: Toggle thinking / roll back / review / open file" }
+    )
     vim.keymap.set("n", "gf", M.open_under_cursor, { buffer = bufnr, desc = "Agentic: Open file/link under cursor" })
   end
 
@@ -88,11 +94,18 @@ function M.new(opts)
   return self
 end
 
---- `<CR>` in the transcript: on a turn's `## You` header offers to roll
---- back to its checkpoint, on a "files changed" line opens the review;
---- anywhere else opens the file under the cursor.
+--- `<CR>` in the transcript: on a collapsed or `## Thinking` line toggles
+--- that thinking section, on a turn's `## You` header offers to roll back to
+--- its checkpoint, on a "files changed" line opens the review; anywhere else
+--- opens the file under the cursor.
 function M.activate()
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+  local render = require("agentic.ui.render")
+  local thought = render.thought_at(vim.api.nvim_get_current_buf(), row)
+  if thought and (row == thought[1] or vim.fn.foldclosed(row + 1) ~= -1) then
+    pcall(vim.cmd, "normal! za")
+    return
+  end
   local target = require("agentic.ui.render").target_at(vim.api.nvim_get_current_buf(), row)
   if target and target.review then
     require("agentic.ui.review").open(target.review)
