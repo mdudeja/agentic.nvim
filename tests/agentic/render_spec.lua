@@ -107,6 +107,67 @@ describe("render content blocks", function()
   end)
 end)
 
+describe("render plans", function()
+  local render
+  local bufnr
+
+  before_each(function()
+    for _, mod in ipairs({ "agentic.ui.render", "agentic.state", "agentic.config", "agentic.util" }) do
+      package.loaded[mod] = nil
+    end
+    require("agentic.config").setup({})
+    require("agentic.state").setup()
+    render = require("agentic.ui.render")
+    bufnr = vim.api.nvim_create_buf(false, true)
+    render.reset(bufnr)
+  end)
+
+  local function lines()
+    return vim.tbl_filter(function(l)
+      return l ~= ""
+    end, vim.api.nvim_buf_get_lines(bufnr, 0, -1, false))
+  end
+
+  local function markdown(content, id)
+    render.session_update(bufnr, {
+      sessionUpdate = "plan_update",
+      plan = { type = "markdown", planId = id or "p1", content = content },
+    })
+  end
+
+  it("replaces a streamed markdown plan in place", function()
+    markdown("")
+    markdown("# Plan\n\n1. Read")
+    markdown("# Plan\n\n1. Read\n2. Write")
+    assert.are.same({ "## Plan", "# Plan", "1. Read", "2. Write" }, lines())
+  end)
+
+  it("starts a new plan block once something else was written", function()
+    markdown("1. Read")
+    render.notice(bufnr, "between")
+    markdown("1. Read\n2. Write")
+    assert.are.same({ "## Plan", "1. Read", "• between", "## Plan", "1. Read", "2. Write" }, lines())
+  end)
+
+  it("renders item plans from plan and plan_update", function()
+    render.session_update(bufnr, {
+      sessionUpdate = "plan",
+      entries = { { content = "Read", status = "completed" }, { content = "Write", status = "pending" } },
+    })
+    render.session_update(bufnr, {
+      sessionUpdate = "plan",
+      entries = { { content = "Read", status = "completed" }, { content = "Write", status = "in_progress" } },
+    })
+    assert.are.same({ "## Plan", "[x] Read", "[~] Write" }, lines())
+
+    render.session_update(bufnr, {
+      sessionUpdate = "plan_update",
+      plan = { type = "items", planId = "p2", entries = { { content = "Test", status = "pending" } } },
+    })
+    assert.are.same({ "## Plan", "[x] Read", "[~] Write", "## Plan", "[ ] Test" }, lines())
+  end)
+end)
+
 describe("render thought folds", function()
   local render
   local bufnr

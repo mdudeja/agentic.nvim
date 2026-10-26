@@ -6,7 +6,7 @@
 ---@class Agentic.ui.render
 local M = {}
 
----@type table<integer, { role: string?, tool_lines: table<string, integer>, targets: table<integer, Agentic.render.target>, tool_titles: table<string, string>?, thoughts: integer[][], thinking: boolean? }>
+---@type table<integer, { role: string?, tool_lines: table<string, integer>, targets: table<integer, Agentic.render.target>, tool_titles: table<string, string>?, thoughts: integer[][], thinking: boolean?, plan: { id: string, from: integer, to: integer }? }>
 local buffers = {}
 
 local headers = {
@@ -386,17 +386,54 @@ function M.tool_call(bufnr, update)
   end
 end
 
+--- Lines for a plan's content: ACP `plan` / `plan_update` items (`entries`),
+--- or `plan_update` markdown (`content`) or a file (`uri`).
+---@param plan table
+---@return string[]
+local function plan_lines(plan)
+  if plan.type == "markdown" then
+    local content = tostring(plan.content or ""):gsub("%s+$", "")
+    return content == "" and {} or vim.split(content, "\n", { plain = true })
+  elseif plan.type == "file" then
+    return { "󰈙 " .. (resource_label(plan.uri)) }
+  end
+  local lines = {}
+  for _, entry in ipairs(plan.entries or {}) do
+    local box = entry.status == "completed" and "[x]" or (entry.status == "in_progress" and "[~]" or "[ ]")
+    lines[#lines + 1] = string.format("%s %s", box, one_line(entry.content or ""))
+  end
+  return lines
+end
+
+--- Renders a `plan` or `plan_update`. Agents resend the whole plan on every
+--- change (Codex streams its markdown plan), so while the same plan is still
+--- the last thing in the transcript it is replaced in place.
 ---@param bufnr integer
 ---@param update table
 function M.plan(bufnr, update)
   local st = ensure(bufnr)
   end_thought(bufnr, st)
   st.role = nil
-  append_lines(bufnr, { "", headers.plan }, hl.meta)
-  for _, entry in ipairs(update.entries or {}) do
-    local box = entry.status == "completed" and "[x]" or (entry.status == "in_progress" and "[~]" or "[ ]")
-    append_lines(bufnr, { string.format("%s %s", box, one_line(entry.content or "")) }, hl.plan)
+  -- `plan_update` nests its content under `plan`; `plan` is flat.
+  local plan = type(update.plan) == "table" and update.plan or update
+  local id = plan.planId or "plan"
+  local lines = plan_lines(plan)
+
+  local last = vim.api.nvim_buf_line_count(bufnr) - 1
+  local from
+  if st.plan and st.plan.id == id and st.plan.to == last then
+    from = st.plan.from
+    vim.api.nvim_buf_clear_namespace(bufnr, vim.api.nvim_create_namespace("agentic_render"), from, -1)
+    vim.api.nvim_buf_set_lines(bufnr, from, -1, false, lines)
+    if #lines > 0 then
+      hl_lines(bufnr, hl.plan, from, vim.api.nvim_buf_line_count(bufnr) - 1)
+    end
+  else
+    append_lines(bufnr, { "", headers.plan }, hl.meta)
+    from = vim.api.nvim_buf_line_count(bufnr)
+    append_lines(bufnr, lines, hl.plan)
   end
+  st.plan = { id = id, from = from, to = vim.api.nvim_buf_line_count(bufnr) - 1 }
 end
 
 --- `12k`, `1.5M`: compact token counts.
@@ -476,6 +513,10 @@ function M.session_update(bufnr, update)
   elseif kind == "plan" or kind == "plan_update" then
     M.plan(bufnr, update)
   elseif kind == "plan_removed" then
+    local st = ensure(bufnr)
+    if st.plan and st.plan.id == update.planId then
+      st.plan = nil
+    end
     M.notice(bufnr, "plan removed")
   elseif kind == "usage_update" then
     M.usage(bufnr, update)
