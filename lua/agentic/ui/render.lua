@@ -6,7 +6,7 @@
 ---@class Agentic.ui.render
 local M = {}
 
----@type table<integer, { role: string?, tool_lines: table<string, integer>, targets: table<integer, Agentic.render.target>, tool_titles: table<string, string>?, thoughts: integer[][] }>
+---@type table<integer, { role: string?, tool_lines: table<string, integer>, targets: table<integer, Agentic.render.target>, tool_titles: table<string, string>?, thoughts: integer[][], thinking: boolean? }>
 local buffers = {}
 
 local headers = {
@@ -73,8 +73,53 @@ local function append_lines(bufnr, lines, hl_group)
   end
 end
 
+--- Windows showing `bufnr` that fold its thinking sections.
+---@param bufnr integer
+---@return integer[]
+local function fold_windows(bufnr)
+  return vim.tbl_filter(function(win)
+    return vim.w[win].agentic_folds == true
+  end, vim.fn.win_findbuf(bufnr))
+end
+
+--- Folds (closed) a finished thinking section in `win`. Manual folds rather
+--- than a foldexpr: Neovim skips fold updates while in Insert mode, which is
+--- where the user is (in the composer) while a turn streams.
+---@param win integer
+---@param range integer[] 0-based `{ first, last }`
+local function fold(win, range)
+  vim.api.nvim_win_call(win, function()
+    pcall(vim.cmd, string.format("silent %d,%dfold", range[1] + 1, range[2] + 1))
+  end)
+end
+
+--- Ends the thinking section being streamed, if any, and folds it. Called
+--- before anything else is written, so the section ends at the last line.
+---@param bufnr integer
+---@param st table
+local function end_thought(bufnr, st)
+  if not st.thinking then
+    return
+  end
+  st.thinking = false
+  local range = st.thoughts[#st.thoughts]
+  range[2] = vim.api.nvim_buf_line_count(bufnr) - 1
+  -- More thinking after this starts a new section (and fold).
+  if st.role == "thought" then
+    st.role = nil
+  end
+  for _, win in ipairs(fold_windows(bufnr)) do
+    fold(win, range)
+  end
+end
+
 ---@param bufnr integer
 function M.reset(bufnr)
+  for _, win in ipairs(fold_windows(bufnr)) do
+    vim.api.nvim_win_call(win, function()
+      pcall(vim.cmd, "normal! zE")
+    end)
+  end
   buffers[bufnr] = { role = nil, tool_lines = {}, targets = {}, thoughts = {} }
   vim.api.nvim_buf_clear_namespace(bufnr, vim.api.nvim_create_namespace("agentic_render"), 0, -1)
   vim.api.nvim_buf_clear_namespace(bufnr, vim.api.nvim_create_namespace("agentic_hint"), 0, -1)
@@ -89,13 +134,16 @@ function M.append_text(bufnr, role, text)
     return
   end
   local st = ensure(bufnr)
+  if role ~= "thought" then
+    end_thought(bufnr, st)
+  end
 
   if st.role ~= role then
     if role == "thought" then
-      -- Recorded before writing so the foldexpr sees the range right away:
-      -- the header and its first content line (0-based).
+      -- The header and its first content line (0-based); grows as it streams.
       local header = vim.api.nvim_buf_line_count(bufnr) + 1
       st.thoughts[#st.thoughts + 1] = { header, header + 1 }
+      st.thinking = true
     end
     append_lines(bufnr, { "", headers[role] or ("## " .. role) }, hl.meta)
     -- Start an empty content line to stream into.
@@ -233,6 +281,7 @@ end
 ---@param contexts table[]?
 ---@return integer
 function M.user_prompt(bufnr, text, contexts)
+  end_thought(bufnr, ensure(bufnr))
   ensure(bufnr).role = nil
   local header_row = vim.api.nvim_buf_line_count(bufnr) + 1
   M.append_text(bufnr, "user", text)
@@ -266,6 +315,7 @@ function M.notice(bufnr, text, level)
     end
   end
   table.insert(lines, 1, "")
+  end_thought(bufnr, ensure(bufnr))
   local row = vim.api.nvim_buf_line_count(bufnr) + 1
   append_lines(bufnr, lines, hl.notice)
   return row
@@ -310,6 +360,7 @@ end
 ---@param update table
 function M.tool_call(bufnr, update)
   local st = ensure(bufnr)
+  end_thought(bufnr, st)
   local id = update.toolCallId or update.tool_call_id
   st.tool_titles = st.tool_titles or {}
   -- Status-only updates usually omit the title; keep the one first seen.
@@ -339,6 +390,7 @@ end
 ---@param update table
 function M.plan(bufnr, update)
   local st = ensure(bufnr)
+  end_thought(bufnr, st)
   st.role = nil
   append_lines(bufnr, { "", headers.plan }, hl.meta)
   for _, entry in ipairs(update.entries or {}) do
@@ -389,6 +441,7 @@ end
 ---@param update table
 function M.usage(bufnr, update)
   local st = ensure(bufnr)
+  end_thought(bufnr, st)
   local line = "󰾆 " .. M.usage_text(update, true)
   -- Usage arrives repeatedly; while nothing else was written since, update
   -- the same line instead of stacking new ones.
@@ -487,18 +540,6 @@ function M.thought_at(bufnr, row)
   end
 end
 
---- `foldexpr` for the transcript window: each `## Thinking` section is a
---- fold (closed by `foldlevel=0`, toggled with `za` or `<CR>`).
----@return string
-function M.foldexpr()
-  local row = vim.v.lnum - 1
-  local range = M.thought_at(vim.api.nvim_get_current_buf(), row)
-  if not range then
-    return "0"
-  end
-  return row == range[1] and ">1" or "1"
-end
-
 --- `foldtext`: `󰛨 Thinking  <first line…>  (N lines)`.
 ---@return table
 function M.foldtext()
@@ -521,19 +562,30 @@ function M.foldtext()
   }
 end
 
---- Window options that fold the thinking sections of the transcript.
+--- Folds the thinking sections of the transcript in `winnr`: the finished
+--- ones now, later ones as they end. Closed by default; `za` / `<CR>` toggle.
 ---@param winnr integer
 function M.setup_folds(winnr)
   local wo = vim.wo[winnr]
-  wo.foldmethod = "expr"
-  wo.foldexpr = "v:lua.require'agentic.ui.render'.foldexpr()"
+  wo.foldmethod = "manual"
   wo.foldtext = "v:lua.require'agentic.ui.render'.foldtext()"
-  wo.foldlevel = 0
   wo.foldenable = true
+  wo.foldlevel = 0
   wo.foldcolumn = "0"
   local fillchars = wo.fillchars
   if not fillchars:find("fold:") then
     wo.fillchars = fillchars == "" and "fold: " or (fillchars .. ",fold: ")
+  end
+  vim.w[winnr].agentic_folds = true
+
+  local st = buffers[vim.api.nvim_win_get_buf(winnr)]
+  vim.api.nvim_win_call(winnr, function()
+    pcall(vim.cmd, "normal! zE")
+  end)
+  for i, range in ipairs(st and st.thoughts or {}) do
+    if i < #st.thoughts or not st.thinking then
+      fold(winnr, range)
+    end
   end
 end
 

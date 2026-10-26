@@ -117,6 +117,7 @@ local defaults = {
     cycle_mode = "<S-Tab>", -- normal + insert (defers to the completion menu)
     pick_model = "<C-o>", -- normal + insert
     pick_mode = "<M-m>", -- normal + insert
+    pick_setting = "<M-o>", -- normal + insert: any agent setting (effort, fast mode, …)
     sessions = "<M-s>", -- normal + insert: sessions view
     pick_provider = "<M-p>", -- normal + insert: switch provider
     commands = "/", -- normal: pick an agent slash command (insert mode: type `/` for completion)

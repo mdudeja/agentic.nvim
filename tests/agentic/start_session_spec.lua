@@ -53,6 +53,25 @@ describe("start_session", function()
     assert.are.equal("recent", require("agentic.state").get().session_name)
   end)
 
+  it("skips sessions that never had a prompt", function()
+    local main = setup()
+    listed = {
+      { id = "prompted", name = "prompted", updatedAt = 100, lastPromptAt = 100000 },
+      { id = "empty", name = "empty", updatedAt = 300, lastPromptAt = vim.NIL },
+      -- Tiers other than memory don't report it; those still count.
+      { id = "acp", name = "acp", updatedAt = 200 },
+    }
+    main:start_session()
+    assert.are.same({ "load acp" }, calls)
+  end)
+
+  it("creates a session when only never-prompted ones exist", function()
+    local main = setup()
+    listed = { { id = "empty", name = "empty", updatedAt = 300, lastPromptAt = vim.NIL } }
+    main:start_session()
+    assert.are.same({ "new" }, calls)
+  end)
+
   it("creates a session when there is nothing to continue", function()
     local main = setup()
     listed = { { id = "archived", name = "a", archived = true } }

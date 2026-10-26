@@ -124,27 +124,50 @@ describe("render thought folds", function()
     render.session_update(bufnr, { sessionUpdate = kind, content = { type = "text", text = text } })
   end
 
-  it("folds each thinking section, closed, in the transcript window", function()
-    chunk("Hello", "agent_message_chunk")
-    chunk("let me think\nabout", "agent_thought_chunk")
-    chunk(" this\n", "agent_thought_chunk")
-    chunk("Done", "agent_message_chunk")
-    chunk("again", "agent_thought_chunk")
-
-    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    local header = vim.fn.index(lines, "## Thinking")
-    assert.are.same({ header, header + 3 }, render.thought_at(bufnr, header + 1))
-    assert.are.equal("", lines[header + 4])
-    assert.is_nil(render.thought_at(bufnr, header + 4))
-
+  it("folds each thinking section, closed, once it ends", function()
     vim.api.nvim_set_current_buf(bufnr)
     local win = vim.api.nvim_get_current_win()
     render.setup_folds(win)
-    vim.cmd("normal! zx")
+    -- While a turn streams the user is typing in the composer.
+    vim.cmd("startinsert")
+
+    chunk("Hello", "agent_message_chunk")
+    chunk("let me think\nabout", "agent_thought_chunk")
+    chunk(" this\n", "agent_thought_chunk")
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    local header = vim.fn.index(lines, "## Thinking")
+    -- Still streaming: visible.
+    assert.are.equal(-1, vim.fn.foldclosed(header + 1))
+
+    chunk("Done", "agent_message_chunk")
+    assert.are.same({ header, header + 3 }, render.thought_at(bufnr, header + 1))
     assert.are.equal(header + 1, vim.fn.foldclosed(header + 2))
     assert.are.equal(header + 4, vim.fn.foldclosedend(header + 2))
-    assert.are.equal(-1, vim.fn.foldclosed(header + 5))
-    local last = vim.api.nvim_buf_line_count(bufnr)
-    assert.are_not.equal(-1, vim.fn.foldclosed(last))
+    assert.are.equal(-1, vim.fn.foldclosed(header + 6))
+
+    -- A usage line ends a thought too; more thinking starts a new section.
+    chunk("again", "agent_thought_chunk")
+    render.session_update(bufnr, { sessionUpdate = "usage_update", used = 10, size = 100 })
+    chunk("more", "agent_thought_chunk")
+    render.tool_call(bufnr, { toolCallId = "t1", title = "ls", status = "pending" })
+    lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    local headers = {}
+    for i, l in ipairs(lines) do
+      if l == "## Thinking" then
+        headers[#headers + 1] = i
+        assert.are.equal(i, vim.fn.foldclosed(i))
+      end
+    end
+    assert.are.equal(3, #headers)
+    vim.cmd("stopinsert")
+
+    -- A new transcript window folds what is already there.
+    vim.cmd("vsplit")
+    local other = vim.api.nvim_get_current_win()
+    render.setup_folds(other)
+    for _, i in ipairs(headers) do
+      assert.are.equal(i, vim.fn.foldclosed(i))
+    end
+    vim.api.nvim_win_close(other, true)
   end)
 end)

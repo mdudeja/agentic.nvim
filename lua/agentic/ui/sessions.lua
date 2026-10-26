@@ -34,6 +34,7 @@ end
 ---@field archived boolean
 ---@field updated integer? -- epoch seconds
 ---@field current boolean
+---@field prompted boolean -- false when the server knows it never had a turn
 
 --- Normalises a listed session; the shape depends on which tier answered
 --- (memory: `id/name/updatedAt`, ACP: `sessionId/title/updatedAt` ISO string).
@@ -62,6 +63,9 @@ function M.normalize(raw)
     archived = raw.archived == true,
     updated = updated,
     current = id == util.getState().session_id,
+    -- The memory tier sends `lastPromptAt = null` for sessions that never had
+    -- a turn; other tiers (and older servers) omit it.
+    prompted = raw.lastPromptAt ~= vim.NIL,
   }
 end
 

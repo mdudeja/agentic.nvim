@@ -121,6 +121,7 @@ with the selection attached, ready for your question.
 | `<S-Tab>` | n, i | cycle mode (selects the previous item while the completion menu is open) |
 | `<C-o>` | n, i | pick model |
 | `<M-m>` | n, i | pick mode |
+| `<M-o>` | n, i | pick any agent setting (reasoning effort, fast mode, collaboration mode, …) |
 | `<M-s>` | n, i | sessions view |
 | `<M-p>` | n, i | switch provider |
 | `/` | n | pick one of the agent's slash commands (in insert mode, typing `/` at the start of the prompt completes them) |
@@ -133,8 +134,9 @@ The transcript and composer windows are `winfixbuf`, so other buffers can't
 replace them.
 
 Rebind or disable (`false`) any of these via `composer_keys`. Globally:
-`<leader>am` model, `<leader>ao` mode, `<leader>as` sessions, `<leader>ap`
-provider, `<leader>an` new session, `<leader>ax` cancel the running turn.
+`<leader>am` model, `<leader>ao` mode, `<leader>ac` agent settings,
+`<leader>as` sessions, `<leader>ap` provider, `<leader>an` new session,
+`<leader>ax` cancel the running turn.
 
 ### Sessions
 
@@ -219,6 +221,7 @@ did after the turn instead.
 | `:AgenticRenameSession [name]` | Rename active session |
 | `:AgenticDeleteSession` | Delete active session |
 | `:AgenticModel` / `:AgenticMode [next]` | Pick model / pick (or cycle) mode |
+| `:AgenticSettings [id]` | Pick any setting the agent exposes, then its value (each with the agent's description); with an id (completed), go straight to that setting |
 | `:AgenticStats [days]` | Usage stats |
 | `:AgenticHooks` / `:AgenticReloadHooks` / `:AgenticHookToggle` | Inspect/control hooks |
 | `:AgenticSummarize` | Summarise the active session |
@@ -293,7 +296,7 @@ lua/agentic/
     terminal.lua      agentic/terminal handling
     diff.lua          tool-call diff review
     log.lua           server log buffer
-    settings.lua      model/mode pickers and cycling
+    settings.lua      agent config option pickers (model, mode, any other) and mode cycling
     sessions.lua      sessions view (capability-aware actions)
     statusline.lua    status parts + fallback winbar when lualine isn't set up
     win.lua           window base (split + floating views, padding, borders)
@@ -392,6 +395,7 @@ require("agentic").setup({
     cycle_mode = "<S-Tab>",
     pick_model = "<C-o>",
     pick_mode = "<M-m>",
+    pick_setting = "<M-o>",
     sessions = "<M-s>",
     pick_provider = "<M-p>",
     commands = "/",

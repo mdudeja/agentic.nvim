@@ -166,7 +166,9 @@ end
 
 --- Continues the most recent session the agent can load or resume (when
 --- `resume_last_session` is on), otherwise creates a new one. Falls back to a
---- new session if continuing fails.
+--- new session if continuing fails. Sessions that never had a prompt are
+--- skipped: there is nothing to continue, and some agents (Codex) cannot load
+--- them at all.
 function M:start_session()
   local function new_session()
     api.new_session(nil, function(result, err)
@@ -186,7 +188,7 @@ function M:start_session()
   local sessions = require("agentic.ui.sessions")
   sessions.fetch(function(list)
     local last = vim.iter(list or {}):find(function(s)
-      return not s.archived and sessions.switch_method(s) ~= nil
+      return not s.archived and s.prompted and sessions.switch_method(s) ~= nil
     end)
     if not last then
       return new_session()
@@ -315,6 +317,7 @@ function M:_render_welcome()
     { key(keys.cycle_mode), "cycle mode" },
     { key(keys.pick_mode), "pick mode" },
     { key(keys.pick_model), "pick model" },
+    { key(keys.pick_setting), "agent settings (effort, fast mode, …)" },
     { key(keys.sessions), "sessions (switch, rename, fork, delete…)" },
     { key(keys.pick_provider), "switch provider" },
     { key(keys.commands), "agent slash commands (or type / at the start)" },

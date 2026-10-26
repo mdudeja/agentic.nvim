@@ -113,6 +113,16 @@ function M.setup()
     require("agentic.ui.settings").pick_model()
   end, { desc = "Agentic: Switch model" })
 
+  vim.api.nvim_create_user_command("AgenticSettings", function(opts)
+    require("agentic.ui.settings").pick(opts.args)
+  end, {
+    nargs = "?",
+    desc = "Agentic: Pick any agent setting (or the one with this id)",
+    complete = function()
+      return require("agentic.ui.settings").ids()
+    end,
+  })
+
   vim.api.nvim_create_user_command("AgenticMode", function(opts)
     if opts.args == "next" then
       require("agentic.ui.settings").cycle_mode()

@@ -135,6 +135,9 @@ function M:_bind_keys(bufnr)
 
     bind({ "n", "i" }, keys.pick_model, settings.pick_model, "Pick model")
     bind({ "n", "i" }, keys.pick_mode, settings.pick_mode, "Pick mode")
+    bind({ "n", "i" }, keys.pick_setting, function()
+        settings.pick()
+    end, "Pick agent setting")
     bind({ "n", "i" }, keys.sessions, function()
         require("agentic.ui.sessions").open()
     end, "Sessions")
@@ -230,6 +233,16 @@ function M:_watch(bufnr)
             M.get():_refresh_chip()
         end,
     })
+    -- Re-wrap the placeholder hint when the composer changes width.
+    vim.api.nvim_create_autocmd("WinResized", {
+        group = group,
+        callback = function()
+            local win = util.getState().chat_window
+            if win and vim.tbl_contains(vim.v.event.windows or {}, win) then
+                M.get():_refresh_chip()
+            end
+        end,
+    })
 end
 
 --- Reads the composer text as a single string.
@@ -294,7 +307,47 @@ function M:_chip_contexts(text)
     return dedupe(list)
 end
 
-local HINT = "Ask anything…  @ context · C-x current file · S-Tab/M-m mode · C-o model · ? keys"
+local HINT = {
+    "Ask anything…",
+    "@ context",
+    "C-x current file",
+    "S-Tab/M-m mode",
+    "C-o model",
+    "M-o agent settings",
+    "? keys",
+}
+
+--- Wraps the hint segments into lines no wider than `width`, breaking only
+--- between segments (virtual text does not wrap on its own).
+---@param width integer
+---@return string[]
+function M.wrap_hint(width)
+    local lines = {}
+    local line = HINT[1]
+    for i = 2, #HINT do
+        local sep = i == 2 and "  " or " · "
+        local candidate = line .. sep .. HINT[i]
+        if vim.fn.strdisplaywidth(candidate) <= width then
+            line = candidate
+        else
+            lines[#lines + 1] = line
+            line = HINT[i]
+        end
+    end
+    lines[#lines + 1] = line
+    return lines
+end
+
+--- Usable text width of the composer window (excluding sign/number columns).
+---@return integer
+local function text_width()
+    local win = util.getState().chat_window
+    if not win or not vim.api.nvim_win_is_valid(win) then
+        return math.huge
+    end
+    local info = vim.fn.getwininfo(win)[1]
+    return vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
+end
 
 --- Redraws the composer decorations:
 ---   * a placeholder hint while the prompt is empty;
@@ -314,11 +367,18 @@ function M:_refresh_chip()
     local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
     local text = table.concat(lines, "\n")
 
+    -- Virtual lines below the last line: hint continuation, then the chips.
+    -- One extmark carries them all so their order is fixed.
+    local below = {}
     if vim.trim(text) == "" then
+        local hint = M.wrap_hint(text_width())
         vim.api.nvim_buf_set_extmark(bufnr, ns, 0, 0, {
-            virt_text = { { HINT, "AgenticHint" } },
+            virt_text = { { hint[1], "AgenticHint" } },
             virt_text_pos = "overlay",
         })
+        for i = 2, #hint do
+            below[#below + 1] = { { hint[i], "AgenticHint" } }
+        end
     end
 
     local mentions = require("agentic.context.mentions")
@@ -352,9 +412,11 @@ function M:_refresh_chip()
                 chips[#chips + 1] = { skipped and " (off)" or " (current)", "AgenticChipSep" }
             end
         end
-        vim.api.nvim_buf_set_extmark(bufnr, ns, #lines - 1, 0, {
-            virt_lines = { {}, chips },
-        })
+        below[#below + 1] = {}
+        below[#below + 1] = chips
+    end
+    if #below > 0 then
+        vim.api.nvim_buf_set_extmark(bufnr, ns, #lines - 1, 0, { virt_lines = below })
     end
 
     -- Keep the statusline's context count in sync.
