@@ -243,6 +243,8 @@ did after the turn instead.
 | `:AgenticModel` / `:AgenticMode [next]` | Pick model / pick (or cycle) mode |
 | `:AgenticSettings [id]` | Pick any setting the agent exposes, then its value (each with the agent's description); with an id (completed), go straight to that setting |
 | `:AgenticStats [provider] [days]` | Usage stats: each agent's own stats command where it has one (`opencode stats`, `ccusage` for Claude when installed), the `/usage`-style command to send otherwise, and the tokens logged in this workspace (`.agentic/tokens.jsonl`) per agent and model |
+| `:AgenticHandoff [provider]` | Continue this session's task on another agent (or a fresh session of this one): saves handoff notes to `.agentic/handoffs/`, opens a new session there with the notes attached and the prompt filled in |
+| `:AgenticSkills [sync \| new [name] \| adopt]` | The shared skills and their links into each agent; `sync` creates missing links, `new` creates a skill, `adopt` makes an agent's or the repo's skills global |
 | `:AgenticContexts` / `:AgenticClearContexts` | Inspect/clear staged context |
 | `:AgenticReview [sha]` | Review the changes since the latest turn checkpoint, or since the checkpoint `sha` |
 | `:AgenticCheckpoints` / `:AgenticRollback [sha]` | Checkpoint picker: `<CR>` rolls back, `<C-r>` reviews / roll back to `sha` directly |
@@ -371,6 +373,54 @@ Without lualine (or without the extension), agentic falls back to its own
 winbar: a title, `<icon> Provider model (mode)`, a status dot, and the session,
 plus a clickable `󰓛 stop` button while a turn runs.
 
+## Handoff, skills and secrets
+
+**Handoff.** `:AgenticHandoff [provider]` (`<leader>ah`) moves the current task
+to another agent, for example when one is out of quota. The notes hold the
+conversation (from the transcript, so it works even if the agent died), the
+files changed since the session's first checkpoint and their diff. They're
+saved in `.agentic/handoffs/`; then a new session opens on the target agent with
+the notes attached and the prompt filled in, ready to send. `:AgenticReview
+<sha>` (the sha is in the notification) reviews the whole task across both
+sessions.
+
+**Skills.** Put each skill, a directory with a `SKILL.md`, in
+`~/.config/agentic/skills` (`skills.dir`). At startup agentic symlinks each one
+into every installed agent's own skills directory (`~/.claude/skills`,
+`~/.codex/skills`, `~/.gemini/skills`, `~/.copilot/skills`,
+`~/.config/opencode/skills`), so all agents share them. It links only into
+agents whose config directory exists, never replaces anything that isn't its
+own link, and removes its links when a skill is deleted. `:AgenticSkills`
+shows the state; `skills.link = false` turns the linking off.
+
+- `:AgenticSkills new [name]` creates `<name>/SKILL.md` in the shared
+  directory from a template and opens it; saving links it into every agent.
+- `:AgenticSkills adopt` picks up skills made elsewhere, for example by an
+  agent's skill creator. It offers real skill directories in each agent's own
+  skills directory and in the current repo's (`.claude/skills`,
+  `.codex/skills`, `.gemini/skills`, `.github/skills`, `.opencode/skills`,
+  `.agentic/skills`; `skills.project_dirs`). Pick the ones to make global;
+  the picker returns with the rest until you close it. An agent's skill is
+  moved and linked back. A repo's skill is copied (the repo keeps its own) or
+  moved out of the repo, as you choose; nothing is linked inside a repo, since
+  a committed link to your home directory breaks for others. A name the
+  shared directory already has is never overwritten.
+
+**Secrets.** A provider's `env` value can be a command instead of a string.
+It runs each time that agent starts, and its output goes only into the agent's
+environment, never into Neovim's:
+
+```lua
+providers = {
+  claude = { env = { ANTHROPIC_API_KEY = { cmd = { "pass", "show", "api/anthropic" } } } },
+}
+```
+
+If the command fails, the agent doesn't start and the error names the variable
+(never the output). `:checkhealth agentic` lists the secret commands and warns
+about credential-like variables in Neovim's environment (every agent and its
+shell commands inherit them) and literal keys in mcphub's `servers.json`.
+
 ## Notifications
 
 While Neovim isn't focused, agentic sends a system notification when a turn
@@ -469,6 +519,12 @@ require("agentic").setup({
     waiting = true, -- permission requests, questions, forms
     min_seconds = 30, -- while focused, report turns at least this long in the editor
   },
+  skills = {
+    dir = "~/.config/agentic/skills", -- one directory per skill, with SKILL.md
+    link = true, -- symlink them into each installed agent's skills directory
+    targets = {}, -- per provider: its skills directory, or false to skip it
+  },
+  handoff = { max_transcript_chars = 60000, max_diff_bytes = 60000 },
   stats = {
     days = 7, -- default period for :AgenticStats
     token_log = true, -- log each turn's tokens to .agentic/tokens.jsonl

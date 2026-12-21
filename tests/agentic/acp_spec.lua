@@ -128,6 +128,38 @@ describe("acp backend", function()
     end, "available commands")
   end)
 
+  describe("secrets", function()
+    it("runs secret commands for the agent's environment only", function()
+      start({ providers = { echo = { env = { ECHO_SECRET = { cmd = { "printf", "s3cret" } }, PLAIN = "x" } } } })
+      new_session()
+      ask("/env ECHO_SECRET")()
+      assert.are.equal("set (6 chars)", said())
+      assert(vim.env.ECHO_SECRET == nil, "never in Neovim's environment")
+    end)
+
+    it("fails to start when a secret command fails, naming the variable", function()
+      for name in pairs(package.loaded) do
+        if name:match("^agentic") then
+          package.loaded[name] = nil
+        end
+      end
+      require("agentic.config").setup({
+        root = vim.fn.tempname(),
+        provider = "echo",
+        mcphub = false,
+        providers = { echo = { env = { ECHO_SECRET = { cmd = { "false" } } } } },
+      })
+      require("agentic.state").setup()
+      api = require("agentic.rpc.api")
+      agent = require("agentic.acp.agent")
+      local _, err = call(function(cb)
+        api.init("echo", cb)
+      end)
+      assert.is_truthy(assert(err).message:match("^Secret for ECHO_SECRET: `false` exited with 1"))
+      assert.is_false(agent.is_running())
+    end)
+  end)
+
   describe("notifications", function()
     local sent, notified
 

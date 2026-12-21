@@ -431,6 +431,22 @@ function M.file_at(root, sha, path)
   return { content = not binary and res.stdout or nil, binary = binary }
 end
 
+--- Unified diff from checkpoint `from` to `to` (default: the live tree).
+---@param root string
+---@param from string
+---@param to? string
+---@return string
+function M.diff(root, from, to)
+  root = repo(root)
+  from = assert_checkpoint(root, from)
+  to = to or M.worktree_tree(root)
+  local res = git(root, { "diff", "--no-color", "--no-ext-diff", from, to })
+  if res.code ~= 0 then
+    fail("git diff failed: " .. res.stderr)
+  end
+  return res.stdout
+end
+
 --- Removes `dir` and its empty parents, stopping at `root`.
 ---@param root string
 ---@param dir string

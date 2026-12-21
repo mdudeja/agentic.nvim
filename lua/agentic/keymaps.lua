@@ -35,6 +35,8 @@ function M.setup()
   map("n", "<leader>aD", "<cmd>AgenticCheckpoints<CR>", { desc = "Agentic: Checkpoints (roll back / review)" })
   map("n", "<leader>ax", "<cmd>AgenticCancel<CR>", { desc = "Agentic: Cancel running turn" })
   map("n", "<leader>an", "<cmd>AgenticNewSession<CR>", { desc = "Agentic: New session" })
+  map("n", "<leader>ah", "<cmd>AgenticHandoff<CR>", { desc = "Agentic: Hand off to another agent" })
+  map("n", "<leader>aS", "<cmd>AgenticStats<CR>", { desc = "Agentic: Usage stats" })
 end
 
 --- Buffer-local context picker keymaps for the composer.

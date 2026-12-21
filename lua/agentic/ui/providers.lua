@@ -82,11 +82,12 @@ function M.list(cb)
   end)
 end
 
---- Switches to `id`, then resets the transcript and opens `opts.session`, or
+--- Switches to `id`, then resets the transcript and opens `opts.session`, a
+--- new session named `opts.fresh` (then calls `opts.on_ready(ok)`), or
 --- continues that provider's last session (or starts a new one; see
 --- `resume_last_session`).
 ---@param id string
----@param opts? { session: Agentic.session? }
+---@param opts? { session: Agentic.session?, fresh: string?, on_ready: fun(ok: boolean)? }
 function M.switch(id, opts)
   opts = opts or {}
   local state = util.getState()
@@ -121,6 +122,9 @@ function M.switch(id, opts)
       state.update("provider", previous)
       config.options.provider = previous or config.options.provider
       require("agentic.ui.statusline").refresh("main")
+      if opts.on_ready then
+        opts.on_ready(false)
+      end
       return
     end
     -- The old session's model/mode options belong to the old agent.
@@ -129,6 +133,18 @@ function M.switch(id, opts)
     require("agentic.ui.settings").mirror()
     main:reset_transcript(string.format("%s %s", info.icon, info.name))
     util.notify("Switched to " .. info.name)
+    if opts.fresh then
+      api.new_session(opts.fresh, function(r, e)
+        if util.ok(r, e) then
+          main:reset_transcript(opts.fresh)
+          main:_sync_config_options()
+        end
+        if opts.on_ready then
+          opts.on_ready(r ~= nil and e == nil)
+        end
+      end)
+      return
+    end
     if opts.session then
       require("agentic.ui.sessions").open_session(opts.session, function(ok)
         if not ok then

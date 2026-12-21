@@ -300,15 +300,7 @@ function M.open(provider, days)
   end
   util.notify("Collecting stats…")
   M.collect(config.root(), provider, period, function(lines)
-    vim.cmd("botright new")
-    local buf = vim.api.nvim_get_current_buf()
-    vim.bo[buf].buftype = "nofile"
-    vim.bo[buf].bufhidden = "wipe"
-    vim.bo[buf].swapfile = false
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modifiable = false
-    vim.bo[buf].filetype = "markdown"
-    vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, nowait = true, desc = "Close" })
+    require("agentic.ui.scratch").open(lines)
   end)
 end
 

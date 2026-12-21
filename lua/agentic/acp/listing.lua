@@ -106,77 +106,82 @@ function M.probe(provider, root, cb)
     return cb(nil, "not installed")
   end
 
-  local finished = false
-  local conn, timer
-  local function finish(sessions, err)
-    if finished then
-      return
+  require("agentic.secrets").resolve(env, function(resolved, secret_err)
+    if secret_err then
+      return cb(nil, secret_err)
     end
-    finished = true
+    local finished = false
+    local conn, timer
+    local function finish(sessions, err)
+      if finished then
+        return
+      end
+      finished = true
+      if timer then
+        timer:stop()
+        timer:close()
+      end
+      if conn then
+        conn:close()
+      end
+      cb(sessions, err)
+    end
+
+    conn = require("agentic.acp.jsonrpc").spawn({
+      cmd = cmd,
+      cwd = root,
+      env = resolved,
+      on_request = function(_, _, respond)
+        respond(nil, { message = "listing sessions only" })
+      end,
+      on_notification = function() end,
+      on_exit = function(code)
+        finish(nil, "exited (code " .. tostring(code) .. ")")
+      end,
+    })
+    if not conn then
+      return cb(nil, "could not start")
+    end
+    timer = vim.uv.new_timer()
     if timer then
-      timer:stop()
-      timer:close()
+      timer:start(
+        PROBE_TIMEOUT_MS,
+        0,
+        vim.schedule_wrap(function()
+          finish(nil, "timed out")
+        end)
+      )
     end
-    if conn then
-      conn:close()
-    end
-    cb(sessions, err)
-  end
 
-  conn = require("agentic.acp.jsonrpc").spawn({
-    cmd = cmd,
-    cwd = root,
-    env = env,
-    on_request = function(_, _, respond)
-      respond(nil, { message = "listing sessions only" })
-    end,
-    on_notification = function() end,
-    on_exit = function(code)
-      finish(nil, "exited (code " .. tostring(code) .. ")")
-    end,
-  })
-  if not conn then
-    return cb(nil, "could not start")
-  end
-  timer = vim.uv.new_timer()
-  if timer then
-    timer:start(
-      PROBE_TIMEOUT_MS,
-      0,
-      vim.schedule_wrap(function()
-        finish(nil, "timed out")
-      end)
-    )
-  end
-
-  conn:request("initialize", {
-    protocolVersion = 1,
-    clientInfo = { name = "agentic.nvim", version = require("agentic.version").string },
-    clientCapabilities = vim.empty_dict(),
-  }, function(init, err)
-    if err then
-      return finish(nil, err.message)
-    end
-    local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
-    local list = vim.tbl_get(caps, "sessionCapabilities", "list")
-    if list == nil or list == vim.NIL or list == false then
-      return finish(nil, "can't list sessions")
-    end
-    local all = {}
-    local function page(cursor)
-      conn:request("session/list", { cwd = root, cursor = cursor }, function(res, list_err)
-        if list_err then
-          return finish(nil, list_err.message)
-        end
-        vim.list_extend(all, type(res.sessions) == "table" and res.sessions or {})
-        local next_cursor = res.nextCursor ~= vim.NIL and res.nextCursor or nil
-        if next_cursor and next_cursor ~= cursor then
-          return page(next_cursor)
-        end
-        finish(all)
-      end)
-    end
-    page(nil)
+    conn:request("initialize", {
+      protocolVersion = 1,
+      clientInfo = { name = "agentic.nvim", version = require("agentic.version").string },
+      clientCapabilities = vim.empty_dict(),
+    }, function(init, err)
+      if err then
+        return finish(nil, err.message)
+      end
+      local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
+      local list = vim.tbl_get(caps, "sessionCapabilities", "list")
+      if list == nil or list == vim.NIL or list == false then
+        return finish(nil, "can't list sessions")
+      end
+      local all = {}
+      local function page(cursor)
+        conn:request("session/list", { cwd = root, cursor = cursor }, function(res, list_err)
+          if list_err then
+            return finish(nil, list_err.message)
+          end
+          vim.list_extend(all, type(res.sessions) == "table" and res.sessions or {})
+          local next_cursor = res.nextCursor ~= vim.NIL and res.nextCursor or nil
+          if next_cursor and next_cursor ~= cursor then
+            return page(next_cursor)
+          end
+          finish(all)
+        end)
+      end
+      page(nil)
+    end)
   end)
 end
 

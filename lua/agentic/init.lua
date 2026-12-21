@@ -20,6 +20,7 @@ function M.setup(options)
   require("agentic.keymaps").setup()
   require("agentic.mcp").setup()
   require("agentic.notify").setup()
+  require("agentic.skills").setup()
   M.did_setup = true
 end
 

@@ -2,7 +2,7 @@
 ---@field name string
 ---@field icon string
 ---@field cmd string[]? -- command that starts the agent (ACP over stdio); overrides the built-in one
----@field env table<string, string>? -- extra environment for the agent
+---@field env table<string, string|Agentic.secrets.spec>? -- extra environment for the agent; `{ cmd = { ... } }` values are secret commands, run when it starts
 
 ---@class Agentic.config.win.size
 ---@field width number?
@@ -40,6 +40,8 @@
 ---@field checkpoints Agentic.config.checkpoints|false? -- git snapshot before each turn (`false` turns it off)
 ---@field stats Agentic.config.stats? -- `:AgenticStats` and the token log
 ---@field notify Agentic.config.notify|false? -- turn-end and waiting notifications (`false` turns them off)
+---@field skills Agentic.config.skills? -- one skills directory linked into every agent's
+---@field handoff Agentic.config.handoff? -- `:AgenticHandoff` limits
 ---@field resume_last_session boolean?
 ---@field composer_keys table<string, string|string[]|false>?
 ---@field keys table<string, { action: string|fun(self: Agentic.ui.main), desc: string, mode: string|string[] }>?
@@ -168,6 +170,21 @@ local defaults = {
     turn_end = true,
     waiting = true,
     min_seconds = 30,
+  },
+
+  -- One skills directory (each skill a directory with SKILL.md), symlinked
+  -- into every installed agent's own skills directory at startup. `targets`
+  -- maps a provider to its skills directory (false skips it).
+  skills = {
+    dir = "{xdg_config}/agentic/skills",
+    link = true,
+    targets = {},
+  },
+
+  -- `:AgenticHandoff`: how much of the transcript and diff the notes keep.
+  handoff = {
+    max_transcript_chars = 60000,
+    max_diff_bytes = 60000,
   },
 
   -- Attach the file you were last editing (or the selection you opened the UI

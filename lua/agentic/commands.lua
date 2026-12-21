@@ -160,6 +160,33 @@ function M.setup()
     end,
   })
 
+  vim.api.nvim_create_user_command("AgenticHandoff", function(opts)
+    local handoff = require("agentic.handoff")
+    if opts.args == "" then
+      return handoff.pick()
+    end
+    handoff.run(opts.args)
+  end, {
+    nargs = "?",
+    desc = "Agentic: Continue this session's task on another agent",
+    complete = function()
+      return require("agentic.handoff").targets()
+    end,
+  })
+
+  vim.api.nvim_create_user_command("AgenticSkills", function(opts)
+    require("agentic.skills").command(opts.fargs[1], opts.fargs[2])
+  end, {
+    nargs = "*",
+    desc = "Agentic: Skills (`sync` links them, `new [name]` creates one, `adopt` makes others global)",
+    complete = function(_, line)
+      if #vim.split(line, "%s+", { trimempty = true }) <= 2 then
+        return { "sync", "new", "adopt" }
+      end
+      return {}
+    end,
+  })
+
   vim.api.nvim_create_user_command("AgenticContexts", function()
     local st = util.getState()
     if #(st.contexts or {}) == 0 then

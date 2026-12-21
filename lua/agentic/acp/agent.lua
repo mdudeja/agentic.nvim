@@ -36,6 +36,7 @@ M.commands = {
 ---@field tool_calls table<string, table<string, table>> -- per session, per tool call: merged state
 ---@field active string? -- session whose updates reach the UI
 ---@field stderr string[] -- tail of the agent's stderr
+---@field starting integer? -- counts starts and stops; a start still resolving secrets gives up when it changes
 local S = {
   conn = nil,
   provider = nil,
@@ -58,7 +59,7 @@ end
 --- The command line (and environment) that starts `provider`'s agent.
 ---@param provider string
 ---@return string[]? cmd
----@return table<string, string>? env
+---@return table<string, string|Agentic.secrets.spec>? env -- secret commands not yet run
 function M.command(provider)
   local cfg = (require("agentic.config").options.providers or {})[provider] or {}
   if type(cfg.cmd) == "table" and #cfg.cmd > 0 then
@@ -386,73 +387,87 @@ function M.start(provider, root, cb)
     return cb(nil, { message = string.format("`%s` (the %s agent) was not found on PATH", cmd[1], provider) })
   end
 
-  local log = require("agentic.ui.log")
-  log.info("Starting agent: " .. table.concat(cmd, " "))
-  S.stderr = {}
-
-  local conn
-  conn = jsonrpc.spawn({
-    cmd = cmd,
-    cwd = root,
-    env = env,
-    on_request = function(method, params, respond, raw)
-      if conn == S.conn then
-        on_request(method, params, respond, raw)
-      else
-        respond(nil, { message = "stale connection" })
-      end
-    end,
-    on_notification = function(method, params)
-      if conn == S.conn then
-        on_notification(method, params)
-      end
-    end,
-    on_stderr = function(line)
-      table.insert(S.stderr, line)
-      if #S.stderr > 50 then
-        table.remove(S.stderr, 1)
-      end
-      log.debug(line)
-    end,
-    on_exit = function(code)
-      if conn ~= S.conn then
-        return
-      end
-      local tail = table.concat(vim.list_slice(S.stderr, math.max(1, #S.stderr - 4)), "\n")
-      reset()
-      events.emit("agent_exit", { code = code, provider = provider, stderr = tail })
-    end,
-  })
-  if not conn then
-    return cb(nil, { message = "could not start the agent" })
-  end
-  S.conn, S.provider, S.root = conn, provider, root
-
-  local version = require("agentic.version").string
-  conn:request("initialize", {
-    protocolVersion = 1,
-    clientInfo = { name = "agentic.nvim", version = version },
-    clientCapabilities = {
-      fs = { readTextFile = true, writeTextFile = true },
-      terminal = true,
-      elicitation = { form = vim.empty_dict(), url = vim.empty_dict() },
-    },
-  }, function(res, err)
-    if conn ~= S.conn then
+  -- Secret commands in `env` run now, for this process only; a newer start
+  -- wins over one still resolving them.
+  S.starting = (S.starting or 0) + 1
+  local token = S.starting
+  require("agentic.secrets").resolve(env, function(resolved, secret_err)
+    if token ~= S.starting then
       return cb(nil, { message = "the agent was replaced while starting" })
     end
-    if err then
-      M.stop()
-      local tail = table.concat(vim.list_slice(S.stderr, math.max(1, #S.stderr - 4)), "\n")
-      return cb(nil, { message = err.message .. (tail ~= "" and ("\n" .. tail) or "") })
+    if secret_err then
+      return cb(nil, { message = secret_err })
     end
-    S.init = res
-    cb(res)
+    env = resolved
+    local log = require("agentic.ui.log")
+    log.info("Starting agent: " .. table.concat(cmd, " "))
+    S.stderr = {}
+
+    local conn
+    conn = jsonrpc.spawn({
+      cmd = cmd,
+      cwd = root,
+      env = env,
+      on_request = function(method, params, respond, raw)
+        if conn == S.conn then
+          on_request(method, params, respond, raw)
+        else
+          respond(nil, { message = "stale connection" })
+        end
+      end,
+      on_notification = function(method, params)
+        if conn == S.conn then
+          on_notification(method, params)
+        end
+      end,
+      on_stderr = function(line)
+        table.insert(S.stderr, line)
+        if #S.stderr > 50 then
+          table.remove(S.stderr, 1)
+        end
+        log.debug(line)
+      end,
+      on_exit = function(code)
+        if conn ~= S.conn then
+          return
+        end
+        local tail = table.concat(vim.list_slice(S.stderr, math.max(1, #S.stderr - 4)), "\n")
+        reset()
+        events.emit("agent_exit", { code = code, provider = provider, stderr = tail })
+      end,
+    })
+    if not conn then
+      return cb(nil, { message = "could not start the agent" })
+    end
+    S.conn, S.provider, S.root = conn, provider, root
+
+    local version = require("agentic.version").string
+    conn:request("initialize", {
+      protocolVersion = 1,
+      clientInfo = { name = "agentic.nvim", version = version },
+      clientCapabilities = {
+        fs = { readTextFile = true, writeTextFile = true },
+        terminal = true,
+        elicitation = { form = vim.empty_dict(), url = vim.empty_dict() },
+      },
+    }, function(res, err)
+      if conn ~= S.conn then
+        return cb(nil, { message = "the agent was replaced while starting" })
+      end
+      if err then
+        M.stop()
+        local tail = table.concat(vim.list_slice(S.stderr, math.max(1, #S.stderr - 4)), "\n")
+        return cb(nil, { message = err.message .. (tail ~= "" and ("\n" .. tail) or "") })
+      end
+      S.init = res
+      cb(res)
+    end)
   end)
 end
 
 --- Stops the agent (no `agent_exit` event).
 function M.stop()
+  S.starting = (S.starting or 0) + 1
   local conn = S.conn
   reset()
   if conn then

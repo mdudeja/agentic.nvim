@@ -7,7 +7,6 @@ local default_state = {
   log_buffer = nil,
 
   -- RPC/server
-  server_job_id = nil,
   server_ready = false,
   agent_id = nil,
   agent_capabilities = nil,
@@ -52,7 +51,6 @@ local default_state = {
 ---@field chat_buffer integer? -- composer/input buffer
 ---@field chat_window integer? -- composer window
 ---@field log_buffer integer? -- server log scratch buffer
----@field server_job_id integer? -- the agentic-acp-server job id
 ---@field server_ready boolean -- whether the server process is running
 ---@field agent_id string? -- active agent id (from client/init)
 ---@field agent_capabilities table? -- the agent's ACP capabilities (nil when the server doesn't report them)

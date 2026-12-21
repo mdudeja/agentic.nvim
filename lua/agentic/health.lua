@@ -62,6 +62,55 @@ M.check = function()
     end
   end
 
+  vim.health.start("agentic.nvim: secrets")
+  local secrets = require("agentic.secrets")
+  local commands = 0
+  for provider, info in vim.spairs(config.options.providers or {}) do
+    for name, value in vim.spairs(info.env or {}) do
+      if secrets.is_spec(value) then
+        commands = commands + 1
+        vim.health.info(("%s: %s comes from `%s` when the agent starts"):format(provider, name, value.cmd[1]))
+      end
+    end
+  end
+  if commands == 0 then
+    vim.health.info("No secret commands configured (`providers.<name>.env = { KEY = { cmd = { ... } } }`)")
+  end
+  local leaked = secrets.leaked_env()
+  if #leaked > 0 then
+    vim.health.warn(
+      "Credential-like variables in Neovim's environment (every agent and its shell commands inherit them): "
+        .. table.concat(leaked, ", ")
+    )
+  else
+    vim.health.ok("No credential-like variables in Neovim's environment")
+  end
+  local servers = vim.fs.joinpath(vim.env.XDG_CONFIG_HOME or vim.fs.joinpath(vim.env.HOME or "~", ".config"), "mcphub", "servers.json")
+  local hits = secrets.scan_file(servers)
+  if #hits > 0 then
+    vim.health.warn(
+      ("%s has literal-looking keys on line(s) %s: use `${cmd: ...}` instead"):format(servers, table.concat(hits, ", "))
+    )
+  end
+
+  vim.health.start("agentic.nvim: skills")
+  local skills = require("agentic.skills")
+  local list = skills.list()
+  vim.health.info(("%d skill%s in %s"):format(#list, #list == 1 and "" or "s", skills.dir()))
+  local problems = 0
+  for _, st in ipairs(skills.status()) do
+    if st.state == "conflict" then
+      problems = problems + 1
+      vim.health.warn(("%s: %s exists and isn't agentic's link"):format(st.provider, st.target))
+    elseif st.state == "missing" then
+      problems = problems + 1
+      vim.health.info(("%s: %s isn't linked yet (`:AgenticSkills sync`)"):format(st.provider, st.skill))
+    end
+  end
+  if #list > 0 and problems == 0 then
+    vim.health.ok("All skills linked for the installed agents")
+  end
+
   vim.health.start("agentic.nvim: setup")
   if require("agentic").did_setup then
     vim.health.ok("setup() has been called")

@@ -555,6 +555,11 @@ scenario("usage", "Send growing context usage (usage_update)", nil, function(ctx
   say(ctx, "Context is nearly full.")
 end)
 
+scenario("env", "Say whether an environment variable is set, and its length", "<NAME>", function(ctx)
+  local value = os.getenv(ctx.args[1] or "")
+  say(ctx, value and ("set (%d chars)"):format(#value) or "unset")
+end)
+
 scenario("mcp", "Name the MCP servers this session was given", nil, function(ctx)
   local names = {}
   for _, server in ipairs(ctx.session.mcpServers or {}) do
