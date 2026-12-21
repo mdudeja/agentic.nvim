@@ -323,12 +323,7 @@ function M.handle(data)
   if request == "create" then
     local record, err = handle_create(params)
     if not record then
-      local protocol = require("agentic.rpc.protocol")
-      require("agentic.rpc.client").get():notify(protocol.client_methods.TERMINAL, {
-        requestId = params.requestId,
-        error = { message = err },
-        response = { request = "create", params = {} },
-      })
+      api.terminal_response(params.requestId, { request = "create", params = {} }, { message = err })
       notice("$ " .. tostring(params.command) .. " → " .. tostring(err), "error")
       return
     end
@@ -369,7 +364,7 @@ function M.show(shell)
   end
   vim.cmd("botright split")
   vim.api.nvim_win_set_buf(0, shell.buf)
-  vim.api.nvim_win_set_height(0, math.floor(vim.o.lines * 0.3))
+  require("agentic.compat").win_set_height(0, math.floor(vim.o.lines * 0.3))
 end
 
 ---@param shell Agentic.ui.terminal.Shell

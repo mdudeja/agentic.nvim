@@ -63,7 +63,7 @@ function M.setup()
 
   vim.api.nvim_create_user_command("AgenticSessions", function()
     require("agentic.ui.sessions").open()
-  end, { desc = "Agentic: Sessions (switch, rename, fork, archive, delete, …)" })
+  end, { desc = "Agentic: Sessions (switch, rename, delete)" })
 
   vim.api.nvim_create_user_command("AgenticRenameSession", function(opts)
     local state = util.getState()
@@ -150,98 +150,6 @@ function M.setup()
       vim.bo.bufhidden = "wipe"
     end)
   end, { nargs = "?", desc = "Agentic: Show usage stats" })
-
-  vim.api.nvim_create_user_command("AgenticHooks", function()
-    api.list_hooks(function(result, err)
-      if not ok(result, err) then
-        return
-      end
-      local hooks = (result and result.hooks) or {}
-      local lines = {}
-      for _, h in ipairs(hooks) do
-        lines[#lines + 1] = string.format(
-          "%s %-24s %-22s %-8s %s",
-          h.enabled and "●" or "○",
-          h.name or "?",
-          h.event or "?",
-          h.source or "?",
-          h.description or ""
-        )
-      end
-      if result and result.pendingTrust and #result.pendingTrust > 0 then
-        lines[#lines + 1] = ""
-        lines[#lines + 1] = "Pending trust:"
-        for _, f in ipairs(result.pendingTrust) do
-          lines[#lines + 1] = "  " .. f
-        end
-      end
-      local file = vim.fn.tempname()
-      vim.fn.writefile(lines, file)
-      vim.cmd("new " .. vim.fn.fnameescape(file))
-      vim.bo.bufhidden = "wipe"
-      vim.bo.modifiable = false
-    end)
-  end, { desc = "Agentic: List hooks" })
-
-  vim.api.nvim_create_user_command("AgenticReloadHooks", function()
-    api.reload_hooks(false, function(result, err)
-      if ok(result, err) then
-        notify(string.format("Reloaded %d hook(s)", (result and result.loaded) or 0))
-      end
-    end)
-  end, { desc = "Agentic: Reload hooks" })
-
-  vim.api.nvim_create_user_command("AgenticHookToggle", function()
-    api.list_hooks(function(result, err)
-      if not ok(result, err) or not result then
-        return
-      end
-      util.select(result.hooks or {}, {
-        prompt = "Toggle hook",
-        format_item = function(h)
-          return string.format("%s %s", h.enabled and "[on]" or "[off]", h.name or "?")
-        end,
-      }, function(choice)
-        if not choice then
-          return
-        end
-        api.set_hook_enabled(choice.name, not choice.enabled, function(r, e)
-          if ok(r, e) then
-            notify(string.format("%s %s", choice.enabled and "Disabled" or "Enabled", choice.name))
-          end
-        end)
-      end)
-    end)
-  end, { desc = "Agentic: Toggle a hook" })
-
-  vim.api.nvim_create_user_command("AgenticSummarize", function()
-    api.summarize_session(util.getState().session_id, function(result, err)
-      if ok(result, err) and result and result.filePath then
-        notify("Summary written to " .. result.filePath)
-      end
-    end)
-  end, { desc = "Agentic: Summarize session" })
-
-  vim.api.nvim_create_user_command("AgenticExport", function(opts)
-    local state = util.getState()
-    if not state.session_id then
-      notify("No active session", vim.log.levels.WARN)
-      return
-    end
-    api.export_session(state.session_id, opts.args ~= "" and opts.args or nil, nil, function(result, err)
-      if ok(result, err) and result and result.filePath then
-        notify("Exported to " .. result.filePath)
-      end
-    end)
-  end, { nargs = "?", desc = "Agentic: Export active session", complete = "file" })
-
-  vim.api.nvim_create_user_command("AgenticImport", function(opts)
-    api.import_session(opts.args, nil, function(result, err)
-      if ok(result, err) then
-        notify("Imported session")
-      end
-    end)
-  end, { nargs = 1, desc = "Agentic: Import a session file", complete = "file" })
 
   vim.api.nvim_create_user_command("AgenticContexts", function()
     local st = util.getState()

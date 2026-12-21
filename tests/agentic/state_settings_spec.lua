@@ -134,6 +134,7 @@ describe("state and settings", function()
       local util = require("agentic.util")
       local orig_set, orig_select, orig_notify = api.set_config_option, util.select, util.notify
       local prompts, labels, sent = {}, {}, nil
+      ---@diagnostic disable-next-line: duplicate-set-field (stubbed for the test)
       util.select = function(items, opts, on_choice)
         prompts[#prompts + 1] = opts.prompt
         labels[#labels + 1] = vim.tbl_map(opts.format_item, items)
@@ -144,6 +145,7 @@ describe("state and settings", function()
         sent = { id, value, session_id }
         cb({ success = true })
       end
+      ---@diagnostic disable-next-line: duplicate-set-field (stubbed for the test)
       util.notify = function() end
 
       settings.pick()

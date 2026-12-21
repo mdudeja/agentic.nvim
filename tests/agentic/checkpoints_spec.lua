@@ -91,6 +91,7 @@ describe("checkpoints", function()
   it("rolls back only after confirming", function()
     local select = vim.ui.select
     local answer
+    ---@diagnostic disable-next-line: duplicate-set-field (stubbed for the test)
     vim.ui.select = function(items, _, on_choice)
       on_choice(answer == "yes" and items[1] or items[2])
     end

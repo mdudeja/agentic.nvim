@@ -12,12 +12,20 @@ M.check = function()
     vim.health.error("Neovim " .. version.min_nvim .. "+ is required, found " .. tostring(vim.version()))
   end
 
-  local options = require("agentic.config").options or {}
-  local cmd = ((options.server or {}).cmd or { "agentic-acp-server" })[1]
-  if vim.fn.executable(cmd) == 1 then
-    vim.health.ok("Server: " .. vim.fn.exepath(cmd))
-  else
-    vim.health.error("Server `" .. cmd .. "` not found on PATH")
+  local config = require("agentic.config")
+  local agent = require("agentic.acp.agent")
+  local active = (config.options or {}).provider
+  for _, provider in ipairs(vim.fn.sort(config.provider_names())) do
+    local cmd = agent.command(provider)
+    local exe = cmd and cmd[1]
+    local label = string.format("%s%s", config.provider_info(provider).name, provider == active and " (default)" or "")
+    if cmd and exe and vim.fn.executable(exe) == 1 then
+      vim.health.ok(string.format("%s: %s", label, table.concat(cmd, " ")))
+    elseif provider == active then
+      vim.health.error(string.format("%s: `%s` not found on PATH", label, tostring(exe)))
+    else
+      vim.health.info(string.format("%s: `%s` not installed", label, tostring(exe)))
+    end
   end
 
   if pcall(require, "snacks") then

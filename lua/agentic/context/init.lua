@@ -572,7 +572,7 @@ function M.add_image(path)
       mimetype = mimetype,
       name = vim.fn.fnamemodify(path, ":t"),
       data = data,
-      uri = data and nil or vim.uri_from_fname(vim.fn.fnamemodify(path, ":p")),
+      uri = data and nil or require("agentic.compat").uri_from_fname(vim.fn.fnamemodify(path, ":p")),
     },
   })
 end

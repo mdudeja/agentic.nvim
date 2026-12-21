@@ -1,8 +1,8 @@
----@class Agentic.config.server
----@field cmd string[] -- base argv for the server binary
----@field args string[] -- args inserted before the root path
----@field include_root boolean? -- whether to append the workspace root (default true)
----@field root string? -- explicit workspace root; defaults to the cwd of the plugin
+---@class Agentic.config.provider_info
+---@field name string
+---@field icon string
+---@field cmd string[]? -- command that starts the agent (ACP over stdio); overrides the built-in one
+---@field env table<string, string>? -- extra environment for the agent
 
 ---@class Agentic.config.win.size
 ---@field width number?
@@ -29,14 +29,19 @@
 ---@class Agentic.config
 ---@field debug boolean?
 ---@field provider Agentic.config.provider
----@field providers table<Agentic.config.provider, { name: string, icon: string }>?
----@field server Agentic.config.server?
+---@field providers table<Agentic.config.provider, Agentic.config.provider_info>?
+---@field root string? -- workspace root; defaults to the cwd
+---@field server { root: string? }? -- deprecated: `server.root` is read as `root`
 ---@field win Agentic.config.win?
 ---@field views table<string, Agentic.config.win>?
 ---@field auto_context boolean?
 ---@field resume_last_session boolean?
 ---@field composer_keys table<string, string|string[]|false>?
 ---@field keys table<string, { action: string|fun(self: Agentic.ui.main), desc: string, mode: string|string[] }>?
+
+--- The config module (the options themselves are `Agentic.config`).
+---@class Agentic.config.module
+---@field options Agentic.config
 local M = {}
 
 ---@type Agentic.config
@@ -44,14 +49,16 @@ local defaults = {
   -- Debug mode: surfaces extra diagnostics in the log buffer / notifications.
   debug = false,
 
-  -- Default provider (spawned by the server via ACP).
+  -- Default provider. Its agent CLI is started directly and spoken to over
+  -- ACP; `echo` is the scripted test agent in tests/fixtures.
   provider = "echo",
 
   -- On startup (and after switching provider), continue the most recent
   -- session for the workspace instead of creating a new one each time.
   resume_last_session = true,
 
-  -- Known providers and their statusline icons.
+  -- Known providers and their statusline icons. Add `cmd = { ... }` (and
+  -- `env = { ... }`) to an entry to start its agent differently.
   providers = {
     copilot = { name = "Copilot", icon = "󰚩" },
     opencode = { name = "OpenCode", icon = "󰅶" },
@@ -61,13 +68,8 @@ local defaults = {
     echo = { name = "Echo", icon = "󰓃" },
   },
 
-  -- agentic-acp-server child process. Spawned as: <cmd> <args...> <root>
-  server = {
-    cmd = { "agentic-acp-server" },
-    args = { "--root" },
-    include_root = true,
-    root = nil, -- nil => vim.fn.getcwd()
-  },
+  -- Workspace root the agent works in. nil => the cwd.
+  root = nil,
 
   win = {
     ft = "agentic",
@@ -140,12 +142,14 @@ end
 --- Resolves the configured workspace root (falls back to cwd).
 ---@return string
 function M.root()
+  -- `server.root` is the old spelling, from when a server ran the agent.
   local server = M.options.server or {}
-  return vim.fn.fnamemodify(server.root or vim.fn.getcwd(), ":p")
+  local root = M.options.root or server.root or vim.fn.getcwd() --[[@as string]]
+  return vim.fn.fnamemodify(root, ":p")
 end
 
 ---@param provider string?
----@return { name: string, icon: string }
+---@return Agentic.config.provider_info
 function M.provider_info(provider)
   provider = provider or M.options.provider
   return (M.options.providers or {})[provider] or { name = provider or "unknown", icon = "" }

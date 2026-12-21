@@ -77,10 +77,10 @@ describe("sessions", function()
 
   it("lists unsupported actions separately in the details", function()
     state.agent_capabilities = { loadSession = true, sessionCapabilities = {} }
-    local text = sessions.details({ id = "x", name = "N", current = false, archived = true })
+    local text = sessions.details({ id = "x", name = "N", current = false })
     assert.is_truthy(text:find("`<CR>` switch to session %(loads its history%)"))
-    assert.is_truthy(text:find("unarchive"))
     assert.is_truthy(text:find("## Not available"))
-    assert.is_truthy(text:find("~~fork %(continue in a copy%)~~: the agent doesn't support forking"))
+    assert.is_truthy(text:find("~~rename~~: the agent can't rename sessions"))
+    assert.is_truthy(text:find("~~delete~~: the agent can't delete sessions"))
   end)
 end)

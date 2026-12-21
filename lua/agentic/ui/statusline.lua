@@ -118,11 +118,6 @@ local function status_text()
   return M.parts.status()
 end
 
----@return string status with the winbar highlight applied
-local function status_part()
-  return string.format("%%#AgenticWinbarStatus#%s%%#AgenticWinbar#", status_text())
-end
-
 ---@return string
 local function session_part()
   local state = util.getState()

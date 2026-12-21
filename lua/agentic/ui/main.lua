@@ -1,8 +1,8 @@
 --- Main transcript UI.
 ---
---- Owns the `agentic://main` buffer that renders the conversation, wires the RPC
---- notification handlers (session updates, questions, terminals, hooks), and
---- exposes the toggle/show/hide lifecycle plus the composer.
+--- Owns the `agentic://main` buffer that renders the conversation, subscribes
+--- to the agent's events (session updates, questions, terminals), and exposes
+--- the toggle/show/hide lifecycle plus the composer.
 ---@class Agentic.ui.main: Agentic.ui.win
 local M = {}
 M.__index = M
@@ -10,11 +10,12 @@ setmetatable(M, { __index = require("agentic.ui.win") })
 
 local util = require("agentic.util")
 local api = require("agentic.rpc.api")
-local protocol = require("agentic.rpc.protocol")
+local events = require("agentic.acp.events")
 
 -- module-local singleton
 local instance = nil
 local handlers_bound = false
+local starting = false
 
 ---@return Agentic.ui.main
 function M.get()
@@ -103,7 +104,7 @@ function M.activate()
   local render = require("agentic.ui.render")
   local thought = render.thought_at(vim.api.nvim_get_current_buf(), row)
   if thought and (row == thought[1] or vim.fn.foldclosed(row + 1) ~= -1) then
-    pcall(vim.cmd, "normal! za")
+    pcall(vim.api.nvim_command, "normal! za")
     return
   end
   local target = require("agentic.ui.render").target_at(vim.api.nvim_get_current_buf(), row)
@@ -131,7 +132,7 @@ function M.open_under_cursor()
     vim.ui.open(target)
     return
   end
-  local path = target:match("^file://") and vim.uri_to_fname(target) or vim.fn.expand(target)
+  local path = target:match("^file://") and require("agentic.compat").uri_to_fname(target) or vim.fn.expand(target)
   path = vim.fn.fnamemodify(path, ":p")
   if vim.fn.filereadable(path) == 0 then
     util.notify("No such file: " .. target, vim.log.levels.WARN)
@@ -141,27 +142,24 @@ function M.open_under_cursor()
   vim.cmd.edit(vim.fn.fnameescape(path))
 end
 
---- Starts the server and initialises the configured provider (once).
+--- Starts the configured provider's agent (once), then a session.
 function M:_ensure_server()
-  local client = require("agentic.rpc.client").get()
-  local root = require("agentic.config").root()
-
-  if not client:is_running() then
-    client:start(root)
-  end
-
   local state = util.getState()
-  if not state.agent_id then
-    local provider = require("agentic.config").options.provider
-    api.init(provider, function(_, err)
-      if err then
-        util.notify("Failed to init agent: " .. tostring(err.message), vim.log.levels.ERROR)
-        return
-      end
-      util.notify("Agent ready (" .. provider .. ")")
-      M.get():start_session()
-    end)
+  if state.agent_id or starting then
+    return
   end
+  starting = true
+  local provider = require("agentic.config").options.provider
+  util.notify("Starting " .. require("agentic.config").provider_info(provider).name .. "…")
+  api.init(provider, function(_, err)
+    starting = false
+    if err then
+      util.notify("Failed to start the agent: " .. tostring(err.message), vim.log.levels.ERROR)
+      return
+    end
+    util.notify("Agent ready (" .. provider .. ")")
+    M.get():start_session()
+  end)
 end
 
 --- Continues the most recent session the agent can load or resume (when
@@ -187,7 +185,7 @@ function M:start_session()
 
   local sessions = require("agentic.ui.sessions")
   sessions.fetch(function(list)
-    local last = vim.iter(list or {}):find(function(s)
+    local last = vim.iter(list or {}):find(function(s) ---@param s Agentic.session
       return not s.archived and s.prompted and sessions.switch_method(s) ~= nil
     end)
     if not last then
@@ -229,17 +227,16 @@ function M:_mirror_config_options()
   require("agentic.ui.settings").mirror()
 end
 
---- Subscribes to server notifications exactly once.
+--- Subscribes to the agent's events exactly once.
 function M:_bind_handlers()
   if handlers_bound then
     return
   end
   handlers_bound = true
 
-  local client = require("agentic.rpc.client").get()
   local render = require("agentic.ui.render")
 
-  client:on_notification(protocol.notifications.SESSION_UPDATE, function(data)
+  events.on("session_update", function(data)
     local self2 = M.get()
     local state = util.getState()
     local update = data.update or {}
@@ -270,24 +267,12 @@ function M:_bind_handlers()
     end
   end)
 
-  client:on_notification(protocol.notifications.QUESTION, function(data)
+  events.on("question", function(data)
     require("agentic.ui.question").handle(data)
   end)
 
-  client:on_notification(protocol.notifications.TERMINAL, function(data)
+  events.on("terminal", function(data)
     require("agentic.ui.terminal").handle(data)
-  end)
-
-  client:on_notification(protocol.notifications.HOOK, function(data)
-    if data.outcome == "deny" or data.outcome == "error" then
-      local level = data.outcome == "error" and "error" or "warn"
-      local msg = string.format("hook %s %s: %s", data.hook, data.outcome, data.reason or "")
-      util.notify(msg, vim.log.levels[level:upper()])
-      local state = util.getState()
-      if state.main_buffer and vim.api.nvim_buf_is_valid(state.main_buffer) then
-        render.notice(state.main_buffer, msg, level)
-      end
-    end
   end)
 end
 
@@ -318,7 +303,7 @@ function M:_render_welcome()
     { key(keys.pick_mode), "pick mode" },
     { key(keys.pick_model), "pick model" },
     { key(keys.pick_setting), "agent settings (effort, fast mode, …)" },
-    { key(keys.sessions), "sessions (switch, rename, fork, delete…)" },
+    { key(keys.sessions), "sessions (switch, rename, delete)" },
     { key(keys.pick_provider), "switch provider" },
     { key(keys.commands), "agent slash commands (or type / at the start)" },
     { ": ,", "pick files / buffers (normal mode)" },
@@ -453,18 +438,6 @@ function M:close()
   state.update("main_window", nil)
   state.update("chat_window", nil)
   state.update("is_visible", { main = false })
-end
-
----@param cmd string[]?
-function M:reinit(cmd)
-  if cmd then
-    util.notify("Use :AgenticProvider <name> to switch providers", vim.log.levels.WARN)
-  end
-end
-
----@param provider_cmd string?
-function M:start_rpc_server(provider_cmd)
-  self:_ensure_server()
 end
 
 return M

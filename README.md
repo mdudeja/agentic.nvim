@@ -1,26 +1,25 @@
 # agentic.nvim
 
-A Neovim front-end for **`agentic-acp-server`** — an Agent Client Protocol
-(ACP) bridge that connects the editor to headless AI coding agents (Copilot,
-OpenCode, Gemini, Codex, Claude and an `echo` test provider).
+A Neovim client for AI coding agents that speak the Agent Client Protocol
+(ACP): Claude, Codex, Gemini, Copilot, OpenCode, and an `echo` test agent.
 
 ```
-agentic.nvim  ⇄  agentic-acp-server  ⇄  agent CLI (copilot --acp / opencode acp / …)
+agentic.nvim  ⇄  agent CLI (claude-agent-acp / codex-acp / gemini --acp / …)
 ```
 
-The plugin provides the UI (transcript + composer), the editor **context
-provider** (selections, files, buffers, scope, workspace, keymaps, diagnostics),
-and answers the server's round-trips (questions, terminals, hooks).
+The plugin starts the agent's CLI itself and speaks ACP to it over stdio, from
+Lua, without blocking the editor. It provides the UI (transcript + composer),
+the editor **context provider** (selections, files, buffers, scope, workspace,
+keymaps, diagnostics), and answers the agent's requests (permissions,
+questions, file reads and writes, terminals).
 
 ## Requirements
 
 - Neovim `>= 0.11` (uses `vim.json`, extmarks, `vim.text.diff`). Run
-  `:checkhealth agentic` to verify the version, server and dependencies.
-- **`agentic-acp-server`** installed and on your `PATH`. The plugin spawns it as
-  `agentic-acp-server --root <workspace>` and speaks newline-delimited JSON over
-  stdio.
-- One or more ACP-capable agent CLIs installed (the server spawns them):
-  `copilot`, `opencode`, `gemini`, `codex-acp`, `claude-agent-acp`.
+  `:checkhealth agentic` to verify the version, the agent CLIs and dependencies.
+- One or more ACP agent CLIs on your `PATH`: `claude-agent-acp`, `codex-acp`,
+  `gemini` (run as `gemini --acp`), `copilot` (`copilot --acp`), `opencode`
+  (`opencode acp`). Set `providers.<name>.cmd` to start one differently.
 - [snacks.nvim](https://github.com/folke/snacks.nvim) for pickers/prompts
   (falls back to `vim.ui.select`/`vim.ui.input` if absent).
 
@@ -33,12 +32,8 @@ With `lazy.nvim`:
   "you/agentic.nvim",
   dependencies = { "folke/snacks.nvim" },
   opts = {
-    provider = "copilot", -- default provider
-    server = {
-      cmd = { "agentic-acp-server" },
-      args = { "--root" },
-      -- root = nil, -- defaults to the Neovim cwd
-    },
+    provider = "claude", -- default provider
+    -- root = nil, -- workspace root; defaults to the Neovim cwd
   },
   keys = {
     { "<leader>ct", function() require("agentic.ui.main").get():toggle() end, desc = "Toggle Agentic UI" },
@@ -49,8 +44,8 @@ With `lazy.nvim`:
 ## Usage
 
 1. `:AgenticToggle` (or `<leader>at`) opens the transcript and composer as a
-   right-hand sidebar. The server is started and the default provider
-   initialised automatically, and the workspace's most recent session is
+   right-hand sidebar. The default provider's agent is started automatically
+   (signing in first if it asks), and the workspace's most recent session is
    continued (or a new one created if there is none; see
    `resume_last_session`). Start a fresh one any time with `<leader>an`.
 2. Type a prompt in the composer and press `<CR>` to send it. While it is
@@ -141,36 +136,27 @@ Rebind or disable (`false`) any of these via `composer_keys`. Globally:
 ### Sessions
 
 `:AgenticSessions`, `<leader>as`, `<M-s>` in the composer, or clicking the
-session name in lualine opens a picker of the sessions the server returns:
-current first, archived last, with a details pane listing what you can do.
+session name in lualine opens a picker of the agent's sessions for the
+workspace (ACP `session/list`), current first, with a details pane listing what
+you can do.
 
 | Key | Action |
 |-----|--------|
 | `<CR>` | switch to the session (loads its history into the transcript, or resumes it) |
 | `<a-n>` | new session |
 | `<a-r>` | rename |
-| `<a-f>` | fork: continue in a copy (becomes the current session) |
-| `<a-a>` | archive / unarchive |
-| `<a-e>` | export to a file |
-| `<a-s>` | write a summary |
 | `<a-d>` | delete (asks first) |
 
-Only operations the agent supports are offered; the rest are listed as
-unavailable with the reason (e.g. an agent without `sessionCapabilities.fork`).
-This uses the `agentCapabilities` the server reports on `client/init`; with an
-older server every action is offered and refusals are reported. Without snacks,
-`vim.ui.select` picks the session and then the action.
+Only operations the agent supports are offered (from the capabilities it
+reports on `initialize`); the rest are listed as unavailable with the reason.
+Without snacks, `vim.ui.select` picks the session and then the action.
 
 ### Reviewing changes and rolling back
 
-This needs the server's `turnCheckpoint` hook. Turn it on in
-`.agentic/agentic_acp_config.json`:
+> Checkpoints are being moved into the plugin and are unavailable until then;
+> the commands below report that.
 
-```json
-{ "hooks": { "builtin": { "turnCheckpoint": { "enabled": true, "keep": 20 } } } }
-```
-
-Before each of your turns, the server snapshots the whole working tree into
+Before each of your turns, a checkpoint snapshots the whole working tree into
 git: tracked files, plus untracked files that aren't ignored. It doesn't
 touch your index, stash or branches. Two things build on these checkpoints:
 
@@ -194,7 +180,7 @@ Keys in the review window:
 | `]h` `[h` / `]f` `[f` | Next / previous hunk / file |
 | `<Tab>` | Switch between whole files (the default: every line, changes marked `-`/`+`) and just the hunks with 2 lines of context |
 | `<CR>` | Open the file in a new tab beside its checkpoint version, in diff mode (`do`, `dp`, `]c`; `q` in the checkpoint side closes the tab) |
-| `<C-l>` | Reload the list from the server |
+| `<C-l>` | Reload the list |
 | `q` / `<Esc>` | Close |
 
 The changes are already on disk, so accepting just hides a hunk.
@@ -217,60 +203,60 @@ did after the turn instead.
 | `:AgenticCancel` | Cancel the running turn (the agent stops; pending permission prompts are rejected) |
 | `:AgenticCommands` | Pick an agent slash command (inserted as `/name ` at the start of the prompt) |
 | `:AgenticNewSession [name]` | New session |
-| `:AgenticSessions` | Sessions view (switch, rename, fork, archive, delete, …) |
+| `:AgenticSessions` | Sessions view (switch, rename, delete) |
 | `:AgenticRenameSession [name]` | Rename active session |
 | `:AgenticDeleteSession` | Delete active session |
 | `:AgenticModel` / `:AgenticMode [next]` | Pick model / pick (or cycle) mode |
 | `:AgenticSettings [id]` | Pick any setting the agent exposes, then its value (each with the agent's description); with an id (completed), go straight to that setting |
-| `:AgenticStats [days]` | Usage stats |
-| `:AgenticHooks` / `:AgenticReloadHooks` / `:AgenticHookToggle` | Inspect/control hooks |
-| `:AgenticSummarize` | Summarise the active session |
-| `:AgenticExport [path]` / `:AgenticImport <file>` | Export/import sessions |
+| `:AgenticStats [days]` | Usage stats (not available yet) |
 | `:AgenticContexts` / `:AgenticClearContexts` | Inspect/clear staged context |
 | `:AgenticReview [sha]` | Review the changes since the latest turn checkpoint, or since the checkpoint `sha` |
 | `:AgenticCheckpoints` / `:AgenticRollback [sha]` | Checkpoint picker: `<CR>` rolls back, `<C-r>` reviews / roll back to `sha` directly |
-| `:AgenticLog` | Open the server log buffer |
-| `:AgenticDispose` | Shut the server down |
+| `:AgenticLog` | Open the log buffer (includes the agent's stderr) |
+| `:AgenticDispose` | Stop the agent |
 
 ## How it works
 
-The plugin talks to the server with a **wrapped JSON-RPC envelope** over stdio:
+The plugin is an ACP client. It starts the provider's agent CLI as a job and
+exchanges newline-delimited JSON-RPC 2.0 with it over stdio
+(`lua/agentic/acp/`). Nothing waits synchronously: every request takes a
+callback, and messages are handled in the order they arrive, so a prompt's
+result never overtakes the updates streamed before it.
 
-```jsonc
-// client → server
-{ "jsonrpc": "2.0", "data": { "method": "client/ask", "params": { "prompt": "…", "requestId": "…" } } }
+- `acp/jsonrpc.lua`: the stdio connection (requests, responses, notifications).
+- `acp/agent.lua`: start, `initialize` and sign-in; sessions (`new`, `load`,
+  `resume`, `list`, `delete`, `set_title`); prompts and cancelling; config
+  options; tool-call tracking.
+- `rpc/api.lua`: the calls the UI makes, each with a `cb(result, err)`.
 
-// server → client (response)
-{ "jsonrpc": "2.0", "type": "response", "method": "client/ask", "id": "…", "result": { "success": true } }
+The agent's `session/update` notifications (`agent_message_chunk`,
+`agent_thought_chunk`, `tool_call`, `plan`, `usage_update`,
+`config_option_update`, `available_commands_update`, …) are rendered into the
+transcript by `lua/agentic/ui/render.lua`. Only the active session's updates
+are shown.
 
-// server → client (notification)
-{ "jsonrpc": "2.0", "type": "notification", "method": "agentic/session_update", "data": { … } }
-```
+The agent's requests are answered in the editor:
 
-- `lua/agentic/rpc/protocol.lua` — envelope encode/decode + method tables.
-- `lua/agentic/rpc/transport.lua` — swappable transport (stdio implemented).
-- `lua/agentic/rpc/client.lua` — spawn/correlate/dispatch.
-- `lua/agentic/rpc/api.lua` — typed wrappers for the `client/*` methods.
-
-Streamed agent output arrives as `agentic/session_update` notifications
-(`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `plan`, `usage_update`,
-`config_option_update`, `available_commands_update`, …) and is rendered into the
-transcript buffer by `lua/agentic/ui/render.lua`.
-
-The server may also ask the editor to act:
-
-- **`agentic/question`** → a picker (when options are supplied) or text prompt;
-  the answer is returned via `client/answer`.
-- **`agentic/terminal`** → run the command in an agent shell and reply via
-  `client/terminal` (`create`/`get_output`/`wait_exit`/`kill`/`release`).
-  The first command opens a hidden terminal running your shell; later ones
-  reuse it while it is idle, and another one opens only when commands overlap.
-  With snacks.nvim these are `Snacks.terminal`s, so they show/hide with your
-  other terminals; `:AgenticTerminals` opens one (a picker when there are
-  several) either way. Each command shows as `$ <command>` plus its output
-  (stdout and stderr; the command's output is piped, so it is not a TTY), and
-  `kill` sends it Ctrl-C without closing the shell.
-- **`agentic/hook`** → surfaced in the transcript and notifications.
+- **`session/request_permission`**: a picker of the agent's options. The tool
+  call is completed from the session's earlier `tool_call` updates (some agents
+  send only its id).
+- **`elicitation/create`**: a form is asked one field at a time; choice fields
+  also accept a typed answer, which goes where each agent expects it.
+- **`fs/read_text_file`** / **`fs/write_text_file`**: buffer-aware. A read sees
+  an open buffer's unsaved text, and a write goes into the open buffer and
+  saves it. A read or write outside the workspace (symlinks resolved) asks
+  first: allow once, allow for the rest of the session (that directory, for
+  that kind of access), or deny. This only covers files the agent accesses
+  through the editor; agents that use their own file tools or a shell are
+  governed by their own permission modes.
+- **`terminal/*`**: the command runs in an agent shell. The first command
+  opens a hidden terminal running your shell; later ones reuse it while it is
+  idle, and another one opens only when commands overlap. With snacks.nvim
+  these are `Snacks.terminal`s, so they show/hide with your other terminals;
+  `:AgenticTerminals` opens one (a picker when there are several) either way.
+  Each command shows as `$ <command>` plus its output (stdout and stderr; the
+  command's output is piped, so it is not a TTY), and `kill` sends it Ctrl-C
+  without closing the shell.
 
 ### Modules
 
@@ -278,24 +264,26 @@ The server may also ask the editor to act:
 lua/lualine/          lualine `agentic` component + extension
 lua/agentic/
   init.lua            setup()
-  config.lua          defaults + server/provider config
+  config.lua          defaults + provider config
   state.lua           plugin state singleton
   commands.lua        user commands
   keymaps.lua         global + composer keymaps
   autocmds.lua        resize/visibility/lifecycle
-  rpc/                protocol.lua, transport.lua, client.lua, api.lua, error.lua
+  acp/                ACP client: jsonrpc, agent, permission, elicitation, fs,
+                      terminal, content (contexts → prompt blocks), questions, events
+  rpc/api.lua         the calls the UI makes
   context/init.lua    EditorContext provider (pickers → staged contexts)
   context/mentions.lua  `@` mention parsing/resolution
   cmp/blink.lua       blink.cmp source for `@` mentions
   deps/init.lua       lazy.nvim specs: snacks + optional edgy/blink/lualine/which-key integration
   ui/
-    main.lua          transcript buffer + notification wiring
+    main.lua          transcript buffer + agent event wiring
     chat.lua          composer/input buffer
     render.lua        session-update → transcript rendering
-    question.lua      agentic/question handling
-    terminal.lua      agentic/terminal handling
+    question.lua      questions (permissions, forms, sign-in choice)
+    terminal.lua      agent shells for terminal requests
     diff.lua          tool-call diff review
-    log.lua           server log buffer
+    log.lua           log buffer
     settings.lua      agent config option pickers (model, mode, any other) and mode cycling
     sessions.lua      sessions view (capability-aware actions)
     statusline.lua    status parts + fallback winbar when lualine isn't set up
@@ -346,11 +334,7 @@ plus a clickable `󰓛 stop` button while a turn runs.
 
 ## NES (Next Edit Suggestions)
 
-NES (`client/nes_*`) is wired up in `agentic-acp-server`, but none of the
-supported providers offer NES in ACP mode yet. The frontend (this plugin) will
-use it once at least one provider does.
-
-Until then, Copilot NES works independently of agentic.nvim through
+agentic.nvim doesn't do NES. Copilot NES works independently through
 [sidekick.nvim](https://github.com/folke/sidekick.nvim), set up in your own
 config. Only sidekick's NES is needed alongside agentic; its AI CLI features are
 optional, and its suggested `<leader>a…` keymaps overlap agentic's.
@@ -358,17 +342,25 @@ optional, and its suggested `<leader>a…` keymaps overlap agentic's.
 ## Development
 
 ```bash
-make test          # plenary/busted suite (protocol, client, context, mentions, state)
+make test          # plenary/busted suite (ACP backend, context, mentions, UI)
 stylua --check lua # formatting
 ```
+
+`tests/fixtures/echo_agent.lua` is a scripted ACP agent (the `echo` provider),
+run as `nvim --clean -l`. A prompt starting with `/<scenario>` runs that
+scenario: `/help` lists them (`/permission`, `/question`, `/elicitation`,
+`/terminal`, `/write_file`, `/read_file`, `/slow`, `/plan`, `/usage`, …).
+`ECHO_STUB_DELAY_MS` scales its pauses.
 
 ## Configuration reference
 
 ```lua
 require("agentic").setup({
   debug = false,
-  provider = "copilot",
+  provider = "echo",
   providers = {
+    -- Each entry may also set `cmd = { ... }` and `env = { ... }` to start
+    -- its agent differently.
     copilot = { name = "Copilot", icon = "" },
     opencode = { name = "OpenCode", icon = "" },
     gemini = { name = "Gemini", icon = "" },
@@ -376,12 +368,7 @@ require("agentic").setup({
     claude = { name = "Claude", icon = "" },
     echo = { name = "Echo", icon = "" },
   },
-  server = {
-    cmd = { "agentic-acp-server" },
-    args = { "--root" },
-    include_root = true,
-    root = nil,
-  },
+  root = nil, -- workspace root; defaults to the cwd
   views = {
     -- A right-hand sidebar of plain splits (edgy manages them if present).
     -- `chat` is split from `main`, so it shares its column.

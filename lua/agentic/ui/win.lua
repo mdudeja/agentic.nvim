@@ -224,9 +224,9 @@ function M:create_win(bufnr, enter, opts)
     vim.api.nvim_win_set_buf(win, bufnr)
 
     if vertical then
-      vim.api.nvim_win_set_width(win, calculate_width(size.width or 0.5))
+      require("agentic.compat").win_set_width(win, calculate_width(size.width or 0.5))
     else
-      vim.api.nvim_win_set_height(win, calculate_height(size.height or 0.5))
+      require("agentic.compat").win_set_height(win, calculate_height(size.height or 0.5))
     end
 
     if not enter then
@@ -300,9 +300,9 @@ function M:resize(view_name)
     local geo = resolve_float_geometry(self.opts)
     pcall(vim.api.nvim_win_set_config, winnr, { width = geo.width, height = geo.height, row = geo.row, col = geo.col })
   elseif self.opts.split == "left" or self.opts.split == "right" then
-    pcall(vim.api.nvim_win_set_width, winnr, width)
+    pcall(require("agentic.compat").win_set_width, winnr, width)
   else
-    pcall(vim.api.nvim_win_set_height, winnr, height)
+    pcall(require("agentic.compat").win_set_height, winnr, height)
   end
 end
 

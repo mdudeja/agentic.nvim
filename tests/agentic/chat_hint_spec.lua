@@ -23,6 +23,7 @@ describe("composer hint", function()
     assert.is_true(#lines > 1)
     assert.are.equal("Ask anything…  @ context", lines[1])
     for _, line in ipairs(lines) do
+      ---@diagnostic disable-next-line: redundant-parameter (luassert takes a message)
       assert.is_true(vim.fn.strdisplaywidth(line) <= 40, line)
       assert.is_nil(line:match("^ · ") or line:match(" · $"))
     end
@@ -42,12 +43,12 @@ describe("composer hint", function()
 
     local ns = vim.api.nvim_create_namespace("agentic_chip")
     local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })
-    local overlay, extra
+    local overlay, extra = nil, {}
     for _, m in ipairs(marks) do
       if m[4].virt_text then
         overlay = m[4].virt_text[1][1]
       elseif m[4].virt_lines then
-        extra = m[4].virt_lines
+        extra = m[4].virt_lines or {}
       end
     end
     package.loaded["agentic.context"] = nil
@@ -56,6 +57,6 @@ describe("composer hint", function()
     local expected = chat.wrap_hint(30)
     assert.are.equal(expected[1], overlay)
     assert.are.equal(#expected - 1, #extra)
-    assert.are.equal(expected[#expected], extra[#extra][1][1])
+    assert.are.equal(expected[#expected], vim.tbl_get(extra, #extra, 1, 1))
   end)
 end)

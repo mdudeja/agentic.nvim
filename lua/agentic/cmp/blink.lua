@@ -10,6 +10,7 @@
 --- Enable it with:
 ---   sources.providers.agentic = { name = "Agentic", module = "agentic.cmp.blink" }
 ---   sources.per_filetype.agentic_input = { "agentic", "path", "buffer" }
+---@diagnostic disable-next-line: undefined-doc-class (blink.cmp's types are only there when it's installed)
 ---@class Agentic.cmp.blink: blink.cmp.Source
 local M = {}
 
@@ -17,6 +18,7 @@ local mentions = require("agentic.context.mentions")
 
 local FILES_TTL_MS = 5000
 
+---@diagnostic disable-next-line: undefined-doc-name
 ---@return blink.cmp.Source
 function M.new()
   return setmetatable({ files = nil, files_at = 0 }, { __index = M })

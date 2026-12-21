@@ -1,8 +1,8 @@
 -- The stdout line splitter must reassemble lines that Neovim delivers split
 -- across `on_stdout` callbacks.
 
-describe("rpc.transport.line_splitter", function()
-  local transport = require("agentic.rpc.transport")
+describe("acp.jsonrpc.line_splitter", function()
+  local transport = require("agentic.acp.jsonrpc")
 
   local function collect()
     local lines = {}

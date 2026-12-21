@@ -85,12 +85,11 @@ function M.setup()
     end,
   })
 
-  -- Cleanly stop the server on exit, so the session is marked suspended
-  -- rather than left active in the server's DB.
+  -- Stop the agent on exit.
   vim.api.nvim_create_autocmd("VimLeavePre", {
     group = group,
     callback = function()
-      require("agentic.rpc.client").get():shutdown(1000)
+      require("agentic.acp.agent").stop()
     end,
   })
 end

@@ -1,16 +1,12 @@
---- Typed convenience wrappers over `Agentic.rpc.Client` for the `client/*`
---- methods the UI uses. Each method mirrors the server's request/response and
---- updates plugin state where relevant.
+--- The calls the UI makes, each with a `cb(result, err)` callback. They talk to
+--- the agent directly over ACP (`agentic.acp.agent`) and keep plugin state in
+--- sync; nothing blocks.
 ---@class Agentic.rpc.Api
 local M = {}
 
-local protocol = require("agentic.rpc.protocol").client_methods
+local agent = require("agentic.acp.agent")
+local events = require("agentic.acp.events")
 local state = require("agentic.state")
-
----@return Agentic.rpc.Client
-local function client()
-  return require("agentic.rpc.client").get()
-end
 
 ---@param key string
 ---@param value any
@@ -18,162 +14,194 @@ local function update(key, value)
   state.get().update(key, value)
 end
 
+---@param cb fun(result: table?, err: table?)?
 ---@param result table?
 ---@param err table?
----@param cb fun(result: table?, err: table?)?
----@param on_success fun(result: table)?
----@return table?, table?
-local function finalize(result, err, cb, on_success)
-  if err then
-    if cb then
-      cb(nil, err)
-    end
-    return nil, err
-  end
-  if on_success then
-    on_success(result or {})
-  end
+local function reply(cb, result, err)
   if cb then
-    cb(result, nil)
+    cb(result, err)
   end
-  return result, nil
 end
 
---- Initialise the agent for the workspace.
+--- A call the UI still makes but that isn't available yet.
+---@param what string
+---@param cb fun(result: table?, err: table?)?
+local function unavailable(what, cb)
+  reply(cb, nil, { message = what .. " isn't available yet" })
+end
+
+---@param res table
+local function on_agent_ready(res)
+  update("server_ready", true)
+  update("agent_id", agent.state.provider)
+  -- Replace, never merge: a new provider's capabilities stand alone.
+  state.get().agent_capabilities = res.agentCapabilities
+  state.changed()
+end
+
+--- The agent stopped on its own (crashed, failed to sign in, killed).
+events.on("agent_exit", function(data)
+  local st = state.get()
+  st.update("server_ready", false)
+  st.update("agent_id", nil)
+  st.update("session_id", nil)
+  st.update("streaming", false)
+  local util = require("agentic.util")
+  local msg = string.format("The %s agent exited (code %s)", tostring(data.provider), tostring(data.code))
+  if data.stderr and data.stderr ~= "" then
+    msg = msg .. ":\n" .. data.stderr
+  end
+  util.notify(msg, vim.log.levels.WARN)
+  if st.main_buffer and vim.api.nvim_buf_is_valid(st.main_buffer) then
+    require("agentic.ui.render").notice(st.main_buffer, msg, "warn")
+  end
+end)
+
+--- Starts the provider's agent for the workspace.
 ---@param provider string
 ---@param cb? fun(result: table?, err: table?)
 function M.init(provider, cb)
-  local root = require("agentic.config").root()
-  local ok, err = client():start(root)
-  if not ok then
-    if cb then
-      cb(nil, { message = err })
-    end
-    return
-  end
-
   update("provider", provider)
-  client():request(protocol.INIT, { provider = provider, cwd = root }, function(result, rpc_err)
-    finalize(result, rpc_err, cb, function(res)
-      update("agent_id", res.agentId)
-      -- Replace, never merge: a new provider's capabilities stand alone.
-      state.get().agent_capabilities = res.agentCapabilities
-      state.changed()
-    end)
+  agent.start(provider, require("agentic.config").root(), function(res, err)
+    if err then
+      return reply(cb, nil, err)
+    end
+    on_agent_ready(res)
+    reply(cb, { success = true, agentId = provider, agentCapabilities = res.agentCapabilities })
   end)
+end
+
+---@return boolean
+function M.is_running()
+  return agent.is_running()
 end
 
 ---@param cb? fun(result: table?, err: table?)
 function M.list_providers(cb)
-  client():request(protocol.LIST_PROVIDERS, {}, cb)
+  local active = state.get().provider
+  local providers = {}
+  for _, name in ipairs(require("agentic.config").provider_names()) do
+    providers[#providers + 1] = {
+      provider = name,
+      active = name == active,
+      agentId = name == active and state.get().agent_id or nil,
+      connected = name == active and agent.is_running(),
+    }
+  end
+  reply(cb, { success = true, providers = providers })
 end
 
+--- Stops the current agent and starts `provider`'s.
 ---@param provider string
 ---@param cb? fun(result: table?, err: table?)
 function M.switch_provider(provider, cb)
+  local previous = state.get().provider
   update("provider", provider)
-  client():request(protocol.SWITCH_PROVIDER, { provider = provider }, function(result, err)
-    finalize(result, err, cb, function(res)
-      if res.agentId then
-        update("agent_id", res.agentId)
-      end
-      -- Replace, never merge: a new provider's capabilities stand alone.
-      state.get().agent_capabilities = res.agentCapabilities
-      state.changed()
-      -- The session list is scoped to the provider; reset the active session.
-      update("session_id", nil)
-      update("session_name", nil)
-      update("quota", nil)
-    end)
+  agent.start(provider, require("agentic.config").root(), function(res, err)
+    if err then
+      update("provider", previous)
+      return reply(cb, nil, err)
+    end
+    on_agent_ready(res)
+    -- Sessions belong to the provider; the active one is gone.
+    update("session_id", nil)
+    update("session_name", nil)
+    update("quota", nil)
+    reply(cb, { success = true, agentId = provider, agentCapabilities = res.agentCapabilities })
   end)
 end
 
 ---@param name? string
 ---@param cb? fun(result: table?, err: table?)
 function M.new_session(name, cb)
-  client():request(protocol.NEW_SESSION, { sessionName = name }, function(result, err)
-    finalize(result, err, cb, function(res)
-      update("session_id", res.sessionId)
-      update("session_name", name)
-      update("quota", nil) -- usage is per session
-    end)
+  agent.new_session(function(res, err)
+    if err then
+      return reply(cb, nil, err)
+    end
+    update("session_id", res.sessionId)
+    update("session_name", name)
+    update("quota", nil) -- usage is per session
+    if name and name ~= "" and agent.can("sessionCapabilities.title") then
+      agent.set_title(res.sessionId, name, function() end)
+    end
+    reply(cb, { success = true, sessionId = res.sessionId })
+  end)
+end
+
+---@param how "load"|"resume"
+---@param session_id string
+---@param cb? fun(result: table?, err: table?)
+local function open_session(how, session_id, cb)
+  agent.open_session(how, session_id, function(res, err)
+    if err then
+      return reply(cb, nil, err)
+    end
+    update("session_id", session_id)
+    update("quota", nil) -- usage is per session
+    reply(cb, res)
   end)
 end
 
 ---@param session_id string
 ---@param cb? fun(result: table?, err: table?)
 function M.load_session(session_id, cb)
-  client():request(protocol.LOAD_SESSION, { sessionId = session_id }, function(result, err)
-    finalize(result, err, cb, function()
-      update("session_id", session_id)
-      update("quota", nil) -- usage is per session
-    end)
-  end)
+  open_session("load", session_id, cb)
+end
+
+---@param session_id string
+---@param cb? fun(result: table?, err: table?)
+function M.resume_session(session_id, cb)
+  open_session("resume", session_id, cb)
 end
 
 ---@param session_id string
 ---@param new_name string
 ---@param cb? fun(result: table?, err: table?)
 function M.rename_session(session_id, new_name, cb)
-  client():request(protocol.RENAME_SESSION, { sessionId = session_id, newName = new_name }, cb)
+  agent.set_title(session_id, new_name, function(res, err)
+    if err then
+      return reply(cb, nil, err)
+    end
+    if state.get().session_id == session_id then
+      update("session_name", new_name)
+    end
+    reply(cb, vim.tbl_extend("force", { success = true }, res or {}))
+  end)
 end
 
 ---@param session_id string
 ---@param cb? fun(result: table?, err: table?)
 function M.delete_session(session_id, cb)
-  client():request(protocol.DELETE_SESSION, { sessionId = session_id }, function(result, err)
-    finalize(result, err, cb, function()
-      local st = state.get()
-      if st.session_id == session_id then
-        update("session_id", nil)
-      end
-    end)
+  agent.delete_session(session_id, function(_, err)
+    if err then
+      return reply(cb, nil, err)
+    end
+    if state.get().session_id == session_id then
+      update("session_id", nil)
+    end
+    reply(cb, { success = true })
   end)
 end
 
----@param session_id string
----@param archive boolean
----@param export? boolean
----@param cb? fun(result: table?, err: table?)
-function M.archive_session(session_id, archive, export, cb)
-  client():request(protocol.ARCHIVE_SESSION, {
-    sessionId = session_id,
-    archive = archive,
-    export = export,
-  }, cb)
-end
-
----@param session_id string
----@param new_name? string
----@param cb? fun(result: table?, err: table?)
-function M.fork_session(session_id, new_name, cb)
-  client():request(protocol.FORK_SESSION, { sessionId = session_id, newName = new_name }, cb)
-end
-
----@param session_id string
----@param cb? fun(result: table?, err: table?)
-function M.resume_session(session_id, cb)
-  client():request(protocol.RESUME_SESSION, { sessionId = session_id }, function(result, err)
-    finalize(result, err, cb, function()
-      update("session_id", session_id)
-      update("quota", nil) -- usage is per session
-    end)
-  end)
-end
-
+--- Sends a prompt (with its contexts) to the active session; `cb` runs when
+--- the turn ends.
 ---@param prompt string
 ---@param contexts table[]?
 ---@param cb? fun(result: table?, err: table?)
 function M.ask(prompt, contexts, cb)
+  local session_id = state.get().session_id
+  if not session_id then
+    return reply(cb, nil, { message = "No active session" })
+  end
   update("streaming", true)
-  client():request(protocol.ASK, {
-    prompt = prompt,
-    contexts = contexts or {},
-  }, function(result, err)
-    update("streaming", false)
-    if cb then
-      cb(result, err)
-    end
+  require("agentic.acp.content").prompt(prompt, contexts or {}, function(blocks)
+    agent.prompt(session_id, blocks, function(res, err)
+      update("streaming", false)
+      if err then
+        return reply(cb, nil, err)
+      end
+      reply(cb, { success = true, stopReason = res.stopReason })
+    end)
   end)
 end
 
@@ -181,29 +209,35 @@ end
 ---@param answer string
 ---@param cb? fun(result: table?, err: table?)
 function M.answer(question_id, answer, cb)
-  client():request(protocol.ANSWER, { questionId = question_id, answer = answer }, cb)
+  if require("agentic.acp.questions").answer(question_id, answer) then
+    reply(cb, { success = true })
+  else
+    reply(cb, nil, { message = "No pending question " .. tostring(question_id) })
+  end
 end
 
----@param source? string
+---@param source string? unused: sessions come from the agent
 ---@param cb? fun(result: table?, err: table?)
-function M.list_sessions(source, cb)
-  client():request(protocol.LIST_SESSIONS, { source = source }, function(result, err)
-    finalize(result, err, cb, function(res)
-      if res.sessions then
-        update("sessions", res.sessions)
-      end
-    end)
+function M.list_sessions(source, cb) ---@diagnostic disable-line: unused-local
+  agent.list_sessions(function(sessions, err)
+    if err then
+      return reply(cb, nil, err)
+    end
+    update("sessions", sessions)
+    reply(cb, { success = true, sessions = sessions })
   end)
 end
 
 ---@param session_id? string
 ---@param cb? fun(result: table?, err: table?)
 function M.list_config_options(session_id, cb)
-  client():request(protocol.LIST_CONFIG_OPTIONS, { sessionId = session_id }, function(result, err)
-    finalize(result, err, cb, function(res)
-      update("config_options", res.configOptions or {})
-    end)
-  end)
+  session_id = session_id or state.get().session_id
+  if not session_id then
+    return reply(cb, nil, { message = "No active session" })
+  end
+  local options = agent.config_options(session_id)
+  update("config_options", options)
+  reply(cb, { success = true, sessionId = session_id, configOptions = options })
 end
 
 ---@param option_id string
@@ -211,136 +245,84 @@ end
 ---@param session_id? string
 ---@param cb? fun(result: table?, err: table?)
 function M.set_config_option(option_id, value, session_id, cb)
-  client():request(protocol.SET_CONFIG_OPTION, {
-    sessionId = session_id,
-    optionId = option_id,
-    value = value,
-  }, function(result, err)
-    finalize(result, err, cb, function(res)
-      if res.configOptions then
-        update("config_options", res.configOptions)
-      end
-    end)
+  session_id = session_id or state.get().session_id
+  if not session_id then
+    return reply(cb, nil, { message = "No active session" })
+  end
+  agent.set_config_option(session_id, option_id, value, function(options, err)
+    if err then
+      return reply(cb, nil, err)
+    end
+    update("config_options", options)
+    reply(cb, { success = true, configOptions = options })
   end)
 end
 
----@param session_id string
+---@param days number?
 ---@param cb? fun(result: table?, err: table?)
-function M.switch_session_mode(session_id, cb)
-  client():request(protocol.SWITCH_SESSION_MODE, { sessionId = session_id }, cb)
+function M.stats(days, cb) ---@diagnostic disable-line: unused-local
+  unavailable("Stats", cb)
 end
 
----@param session_id string
----@param model? string
+--- Turn checkpoints, newest first. `result.enabled` is false until
+--- checkpoints are ported.
+---@param session_id string?
+---@param limit integer?
 ---@param cb? fun(result: table?, err: table?)
-function M.switch_model(session_id, model, cb)
-  client():request(protocol.SWITCH_MODEL, { sessionId = session_id, model = model }, cb)
+function M.list_checkpoints(session_id, limit, cb) ---@diagnostic disable-line: unused-local
+  reply(cb, { success = true, enabled = false, checkpoints = {} })
 end
 
----@param days? number
----@param cb? fun(result: table?, err: table?)
-function M.stats(days, cb)
-  client():request(protocol.STATS, { days = days or 7 }, cb)
-end
-
----@param cb? fun(result: table?, err: table?)
-function M.list_hooks(cb)
-  client():request(protocol.LIST_HOOKS, {}, cb)
-end
-
----@param ask_skipped? boolean
----@param cb? fun(result: table?, err: table?)
-function M.reload_hooks(ask_skipped, cb)
-  client():request(protocol.RELOAD_HOOKS, { askSkipped = ask_skipped }, cb)
-end
-
----@param name string
----@param enabled boolean
----@param cb? fun(result: table?, err: table?)
-function M.set_hook_enabled(name, enabled, cb)
-  client():request(protocol.SET_HOOK_ENABLED, { name = name, enabled = enabled }, cb)
-end
-
---- Turn checkpoints (the server's `turnCheckpoint` hook), newest first.
---- `result.enabled` is false when the hook is off.
----@param session_id? string
----@param limit? integer
----@param cb? fun(result: table?, err: table?)
-function M.list_checkpoints(session_id, limit, cb)
-  client():request(protocol.LIST_CHECKPOINTS, { sessionId = session_id, limit = limit }, cb)
-end
-
---- Files that differ between a checkpoint and the working tree now.
 ---@param sha string
 ---@param cb? fun(result: table?, err: table?)
-function M.checkpoint_changes(sha, cb)
-  client():request(protocol.CHECKPOINT_CHANGES, { sha = sha }, cb)
+function M.checkpoint_changes(sha, cb) ---@diagnostic disable-line: unused-local
+  unavailable("Checkpoints", cb)
 end
 
---- A file's content at a checkpoint (`content` is nil/NIL when it didn't exist).
 ---@param sha string
 ---@param path string relative to the repository root
 ---@param cb? fun(result: table?, err: table?)
-function M.checkpoint_file(sha, path, cb)
-  client():request(protocol.CHECKPOINT_FILE, { sha = sha, path = path }, cb)
+function M.checkpoint_file(sha, path, cb) ---@diagnostic disable-line: unused-local
+  unavailable("Checkpoints", cb)
 end
 
---- Makes the working tree (or only `paths`) match a checkpoint.
 ---@param sha string
----@param paths? string[]
+---@param paths string[]?
 ---@param cb? fun(result: table?, err: table?)
-function M.restore_checkpoint(sha, paths, cb)
-  local session_id = state.get().session_id
-  client():request(protocol.RESTORE_CHECKPOINT, { sha = sha, paths = paths, sessionId = session_id }, cb)
-end
-
----@param session_id string
----@param output_path? string
----@param source? string
----@param cb? fun(result: table?, err: table?)
-function M.export_session(session_id, output_path, source, cb)
-  client():request(protocol.EXPORT_SESSION, {
-    sessionId = session_id,
-    outputPath = output_path,
-    source = source,
-  }, cb)
-end
-
----@param file_path string
----@param source? string
----@param cb? fun(result: table?, err: table?)
-function M.import_session(file_path, source, cb)
-  client():request(protocol.IMPORT_SESSION, { filePath = file_path, source = source }, cb)
-end
-
----@param session_id? string
----@param cb? fun(result: table?, err: table?)
-function M.summarize_session(session_id, cb)
-  client():request(protocol.SUMMARIZE_SESSION, { sessionId = session_id }, cb)
+function M.restore_checkpoint(sha, paths, cb) ---@diagnostic disable-line: unused-local
+  unavailable("Checkpoints", cb)
 end
 
 --- Cancels the session's running turn; the pending `ask` then completes.
 ---@param session_id? string defaults to the active session
 ---@param cb? fun(result: table?, err: table?)
 function M.cancel_turn(session_id, cb)
-  client():request(protocol.CANCEL_TURN, { sessionId = session_id }, cb)
+  session_id = session_id or state.get().session_id
+  if not session_id then
+    return reply(cb, nil, { message = "No active session" })
+  end
+  agent.cancel(session_id)
+  reply(cb, { success = true })
 end
 
+--- Stops the agent.
 ---@param cb? fun(result: table?, err: table?)
 function M.dispose(cb)
-  client():request(protocol.DISPOSE, {}, function(result, err)
-    client():stop()
-    if cb then
-      cb(result, err)
-    end
-  end)
+  agent.stop()
+  local st = state.get()
+  st.update("server_ready", false)
+  st.update("agent_id", nil)
+  st.update("session_id", nil)
+  st.update("streaming", false)
+  reply(cb, { success = true })
 end
 
---- Fire-and-forget terminal response.
+--- The UI's answer to a `terminal` event.
 ---@param request_id string
----@param response table
-function M.terminal_response(request_id, response)
-  client():notify(protocol.TERMINAL, { requestId = request_id, response = response })
+---@param response table? `{ request, params }`
+---@param err table?
+function M.terminal_response(request_id, response, err)
+  require("agentic.acp.terminal").respond(request_id, response, err)
 end
 
 return M

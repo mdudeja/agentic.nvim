@@ -6,7 +6,17 @@
 ---@class Agentic.ui.render
 local M = {}
 
----@type table<integer, { role: string?, tool_lines: table<string, integer>, targets: table<integer, Agentic.render.target>, tool_titles: table<string, string>?, thoughts: integer[][], thinking: boolean?, plan: { id: string, from: integer, to: integer }? }>
+---@class Agentic.render.buffer
+---@field role string?
+---@field tool_lines table<string, integer>
+---@field targets table<integer, Agentic.render.target>
+---@field tool_titles table<string, string>?
+---@field thoughts integer[][]
+---@field thinking boolean?
+---@field plan { id: string, from: integer, to: integer }?
+---@field usage_line integer? -- row of the last usage line
+
+---@type table<integer, Agentic.render.buffer>
 local buffers = {}
 
 local headers = {
@@ -54,12 +64,6 @@ local function hl_lines(bufnr, hl_group, from_line, to_line)
 end
 
 ---@param bufnr integer
----@param hl_group string
-local function hilite_last(bufnr, hl_group)
-  hl_lines(bufnr, hl_group, vim.api.nvim_buf_line_count(bufnr) - 1, vim.api.nvim_buf_line_count(bufnr) - 1)
-end
-
----@param bufnr integer
 ---@param lines string[]
 ---@param hl_group? string
 local function append_lines(bufnr, lines, hl_group)
@@ -89,7 +93,7 @@ end
 ---@param range integer[] 0-based `{ first, last }`
 local function fold(win, range)
   vim.api.nvim_win_call(win, function()
-    pcall(vim.cmd, string.format("silent %d,%dfold", range[1] + 1, range[2] + 1))
+    pcall(vim.api.nvim_command, string.format("silent %d,%dfold", range[1] + 1, range[2] + 1))
   end)
 end
 
@@ -117,7 +121,7 @@ end
 function M.reset(bufnr)
   for _, win in ipairs(fold_windows(bufnr)) do
     vim.api.nvim_win_call(win, function()
-      pcall(vim.cmd, "normal! zE")
+      pcall(vim.api.nvim_command, "normal! zE")
     end)
   end
   buffers[bufnr] = { role = nil, tool_lines = {}, targets = {}, thoughts = {} }
@@ -191,7 +195,7 @@ end
 ---@return string? path
 local function resource_label(uri, name)
   if type(uri) == "string" and uri:match("^file://") then
-    local path = vim.uri_to_fname(uri)
+    local path = require("agentic.compat").uri_to_fname(uri)
     return vim.fn.fnamemodify(path, ":~:."), path
   end
   return (type(uri) == "string" and uri) or name or "resource", nil
@@ -621,7 +625,7 @@ function M.setup_folds(winnr)
 
   local st = buffers[vim.api.nvim_win_get_buf(winnr)]
   vim.api.nvim_win_call(winnr, function()
-    pcall(vim.cmd, "normal! zE")
+    pcall(vim.api.nvim_command, "normal! zE")
   end)
   for i, range in ipairs(st and st.thoughts or {}) do
     if i < #st.thoughts or not st.thinking then

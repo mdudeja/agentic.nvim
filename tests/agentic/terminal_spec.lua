@@ -4,7 +4,6 @@
 describe("terminal", function()
   local terminal
   local sent
-  local notified
   local seq = 0
 
   local function reply(request_id)
@@ -19,19 +18,10 @@ describe("terminal", function()
     for _, mod in ipairs({ "agentic.ui.terminal", "agentic.rpc.api", "agentic.state", "agentic.config", "agentic.util" }) do
       package.loaded[mod] = nil
     end
-    sent, notified = {}, {}
+    sent = {}
     package.loaded["agentic.rpc.api"] = {
-      terminal_response = function(id, response)
-        sent[#sent + 1] = { id = id, response = response }
-      end,
-    }
-    package.loaded["agentic.rpc.client"] = {
-      get = function()
-        return {
-          notify = function(_, method, params)
-            notified[#notified + 1] = { method = method, params = params }
-          end,
-        }
+      terminal_response = function(id, response, err)
+        sent[#sent + 1] = { id = id, response = response, err = err }
       end,
     }
     -- A plain shell keeps the tests independent of the user's shell setup.
@@ -45,7 +35,6 @@ describe("terminal", function()
     for _, shell in ipairs(terminal.shells()) do
       pcall(vim.fn.jobstop, shell.job)
     end
-    package.loaded["agentic.rpc.client"] = nil
   end)
 
   ---@return string id
@@ -61,12 +50,11 @@ describe("terminal", function()
 
   local function wait_exit(id)
     terminal.handle({ request = "wait_exit", params = { requestId = "w-" .. id, terminalId = id } })
-    assert.is_true(
-      vim.wait(10000, function()
-        return reply("w-" .. id) ~= nil
-      end),
-      "command did not finish"
-    )
+    local finished = vim.wait(10000, function()
+      return reply("w-" .. id) ~= nil
+    end)
+    ---@diagnostic disable-next-line: redundant-parameter (luassert takes a message)
+    assert.is_true(finished, "command did not finish")
     return reply("w-" .. id).params.exitStatus
   end
 

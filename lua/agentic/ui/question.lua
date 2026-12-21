@@ -68,7 +68,7 @@ function M.handle(data)
   --- Appends the answer given to the transcript's question line.
   ---@param answer string
   local function show_answer(answer)
-    if not question_row or not vim.api.nvim_buf_is_valid(main) then
+    if not main or not question_row or not vim.api.nvim_buf_is_valid(main) then
       return
     end
     local line = vim.api.nvim_buf_get_lines(main, question_row, question_row + 1, false)[1] or ""

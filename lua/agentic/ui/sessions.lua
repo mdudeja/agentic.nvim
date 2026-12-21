@@ -1,11 +1,11 @@
---- Sessions view: every session the server returns, with the operations the
---- connected agent supports.
+--- Sessions view: the agent's sessions for the workspace, with the operations
+--- the connected agent supports.
 ---
 --- Rendered as a snacks picker (fuzzy list + details preview) when available,
 --- else `vim.ui.select` for the session followed by one for the action.
---- Which actions are offered comes from the agent's ACP capabilities, which
---- the server reports on `client/init`; if it doesn't (older server), every
---- action is offered and the server's error explains any refusal.
+--- Which actions are offered comes from the agent's ACP capabilities (from
+--- `initialize`); when they're unknown, every action is offered and the
+--- agent's error explains any refusal.
 ---@class Agentic.ui.sessions
 local M = {}
 
@@ -13,8 +13,8 @@ local util = require("agentic.util")
 local api = require("agentic.rpc.api")
 
 --- Whether the agent advertises a capability (dotted path, e.g.
---- `"sessionCapabilities.fork"`). Unknown when the server didn't report
---- capabilities, which counts as allowed.
+--- `"sessionCapabilities.delete"`). Unknown capabilities (no agent yet)
+--- count as allowed.
 ---@param path string
 ---@return boolean
 function M.can(path)
@@ -190,7 +190,7 @@ M.actions = {
     key = "<a-r>",
     desc = "rename",
     allowed = function()
-      return true
+      return M.can("sessionCapabilities.title"), "the agent can't rename sessions"
     end,
     run = function(s, done)
       util.input({ prompt = "Rename session: ", default = s.name }, function(name)
@@ -207,90 +207,11 @@ M.actions = {
     end,
   },
   {
-    id = "fork",
-    key = "<a-f>",
-    desc = "fork (continue in a copy)",
-    allowed = function()
-      return M.can("sessionCapabilities.fork"), "the agent doesn't support forking"
-    end,
-    run = function(s, done)
-      util.input({ prompt = "Fork name: ", default = "(Fork) " .. s.name }, function(name)
-        if name == nil then
-          return done()
-        end
-        api.fork_session(s.id, name ~= "" and name or nil, function(result, err)
-          if util.ok(result, err) then
-            -- The server makes the fork the active session.
-            local state = util.getState()
-            state.update("session_id", result and result.sessionId or state.session_id)
-            state.update("session_name", name ~= "" and name or ("(Fork) " .. s.name))
-            local main = require("agentic.ui.main").get()
-            local buf = state.main_buffer
-            if buf and vim.api.nvim_buf_is_valid(buf) then
-              require("agentic.ui.render").notice(buf, "forked from " .. s.name)
-            end
-            main:_sync_config_options()
-          end
-          done(true)
-        end)
-      end)
-    end,
-  },
-  {
-    id = "archive",
-    key = "<a-a>",
-    desc = "archive / unarchive",
-    allowed = function()
-      return true
-    end,
-    run = function(s, done)
-      api.archive_session(s.id, not s.archived, false, function(result, err)
-        if util.ok(result, err) then
-          util.notify((s.archived and "Unarchived " or "Archived ") .. s.name)
-        end
-        done()
-      end)
-    end,
-  },
-  {
-    id = "export",
-    key = "<a-e>",
-    desc = "export to a file",
-    allowed = function()
-      return true
-    end,
-    run = function(s, done)
-      api.export_session(s.id, nil, nil, function(result, err)
-        if util.ok(result, err) then
-          util.notify("Exported to " .. tostring(result and result.filePath or "?"))
-        end
-        done()
-      end)
-    end,
-  },
-  {
-    id = "summarize",
-    key = "<a-s>",
-    desc = "write a summary",
-    allowed = function()
-      return true
-    end,
-    run = function(s, done)
-      util.notify("Summarizing " .. s.name .. "…")
-      api.summarize_session(s.id, function(result, err)
-        if util.ok(result, err) then
-          util.notify("Summary written to " .. tostring(result and result.filePath or "?"))
-        end
-        done()
-      end)
-    end,
-  },
-  {
     id = "delete",
     key = "<a-d>",
     desc = "delete",
     allowed = function()
-      return true
+      return M.can("sessionCapabilities.delete"), "the agent can't delete sessions"
     end,
     run = function(s, done)
       if vim.fn.confirm(string.format("Delete session %q?", s.name), "&Delete\n&Cancel", 2) ~= 1 then

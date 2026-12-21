@@ -1,0 +1,547 @@
+-- Drives the ACP backend (`rpc/api.lua` on `acp/agent.lua`) end to end against
+-- the scripted echo agent (tests/fixtures/echo_agent.lua), as a real agent CLI.
+
+describe("acp backend", function()
+  local api, events, agent, state
+  local root
+  local updates, asked, terminal_requests
+
+  --- Waits (in the test only) for `cond`.
+  local function wait(cond, what)
+    assert(vim.wait(5000, cond, 10), "timed out waiting for " .. (what or "condition"))
+  end
+
+  --- Calls `fn(cb)` and waits for `cb(result, err)`.
+  ---@param fn fun(cb: fun(result: table?, err: table?))
+  ---@return table result `{}` when there was none
+  ---@return table? err
+  local function call(fn)
+    local done, result, err = false, nil, nil
+    fn(function(r, e)
+      done, result, err = true, r, e
+    end)
+    wait(function()
+      return done
+    end, "a reply")
+    return result or {}, err
+  end
+
+  --- The text of every agent message chunk so far.
+  local function said()
+    local out = {}
+    for _, d in ipairs(updates) do
+      local u = d.update
+      if d.updateType == "agent_message_chunk" and type(u.content) == "table" and u.content.type == "text" then
+        out[#out + 1] = u.content.text
+      end
+    end
+    return table.concat(out)
+  end
+
+  local function start(opts)
+    for name in pairs(package.loaded) do
+      if name:match("^agentic") then
+        package.loaded[name] = nil
+      end
+    end
+    root = vim.fn.tempname()
+    vim.fn.mkdir(root, "p")
+    root = vim.fs.normalize(assert(vim.uv.fs_realpath(root)))
+    require("agentic.config").setup(vim.tbl_deep_extend("force", { root = root, provider = "echo" }, opts or {}))
+    require("agentic.state").setup()
+    state = require("agentic.state").get()
+    events = require("agentic.acp.events")
+    agent = require("agentic.acp.agent")
+    agent.defaults_file = root .. "/.state/defaults.json"
+    api = require("agentic.rpc.api")
+    updates, asked, terminal_requests = {}, {}, {}
+    events.on("session_update", function(d)
+      updates[#updates + 1] = d
+    end)
+    events.on("question", function(q)
+      asked[#asked + 1] = q
+    end)
+    events.on("terminal", function(t)
+      terminal_requests[#terminal_requests + 1] = t
+    end)
+    local res, err = call(function(cb)
+      api.init("echo", cb)
+    end)
+    assert.is_nil(err)
+    assert.are.equal("echo", state.agent_id)
+    assert.is_true(state.agent_capabilities.loadSession)
+    return res
+  end
+
+  local function new_session()
+    local res, err = call(function(cb)
+      api.new_session(nil, cb)
+    end)
+    assert.is_nil(err)
+    assert.is_truthy(res.sessionId)
+    return res.sessionId
+  end
+
+  --- Sends a prompt; returns a function that waits for the turn's result
+  --- (`{}` when there was none) and error.
+  ---@return fun(): table, table?
+  local function ask(text, contexts)
+    local done, result, err = false, nil, nil
+    api.ask(text, contexts or {}, function(r, e)
+      done, result, err = true, r, e
+    end)
+    return function()
+      wait(function()
+        return done
+      end, "the turn to end")
+      return result or {}, err
+    end
+  end
+
+  before_each(function()
+    vim.env.ECHO_STUB_DELAY_MS = "1"
+  end)
+
+  after_each(function()
+    if agent then
+      agent.stop()
+    end
+  end)
+
+  it("starts the agent, creates a session and streams a reply", function()
+    start()
+    new_session()
+    local res, err = ask("hello")()
+    assert.is_nil(err)
+    assert.are.equal("end_turn", res.stopReason)
+    assert.are.equal("Echo summary chunk (end)", said())
+    assert.is_false(state.streaming)
+    -- The agent's slash commands arrive after the session opens.
+    wait(function()
+      for _, d in ipairs(updates) do
+        if d.updateType == "available_commands_update" then
+          return true
+        end
+      end
+    end, "available commands")
+  end)
+
+  it("sends contexts before the prompt text", function()
+    start()
+    new_session()
+    ask("explain", { { type = "selection", text = "local x = 1" } })()
+    local echoed
+    for _, d in ipairs(updates) do
+      if d.updateType == "user_message_chunk" then
+        echoed = d.update.content.text
+      end
+    end
+    assert.are.equal("[Selection]\nlocal x = 1\nexplain", echoed)
+  end)
+
+  it("asks permission with the tool call completed from earlier updates", function()
+    start()
+    new_session()
+    local finish = ask("/permission src/a.ts")
+    wait(function()
+      return #asked == 1
+    end, "the permission question")
+    local q = asked[1]
+    -- The request carried only the tool call id; the title came from `tool_call`.
+    assert.is_truthy(q.question:find("^Permission Requested: Edit src/a.ts"))
+    assert.are.same(
+      { "allow-once", "allow-always", "reject-once", "reject-always" },
+      vim.tbl_map(function(o)
+        return o.id
+      end, q.options)
+    )
+    call(function(cb)
+      api.answer(q.questionId, "allow-once", cb)
+    end)
+    local res = finish()
+    assert.are.equal("end_turn", res.stopReason)
+    assert.is_truthy(said():find("Permission outcome: `allow%-once` — edit applied"))
+  end)
+
+  it("treats an unrecognised permission answer as a rejection", function()
+    start()
+    new_session()
+    local finish = ask("/permission")
+    wait(function()
+      return #asked == 1
+    end)
+    api.answer(asked[1].questionId, "cancel")
+    finish()
+    assert.is_truthy(said():find("`reject%-once` — edit skipped"))
+  end)
+
+  it("cancels a running turn", function()
+    start()
+    local sid = new_session()
+    vim.env.ECHO_STUB_DELAY_MS = "30"
+    local finish = ask("/slow 5")
+    wait(function()
+      return #said() > 0
+    end, "streaming to start")
+    call(function(cb)
+      api.cancel_turn(sid, cb)
+    end)
+    local res = finish()
+    assert.are.equal("cancelled", res.stopReason)
+  end)
+
+  it("answers a pending permission `cancelled` when the turn is cancelled", function()
+    start()
+    local sid = new_session()
+    local finish = ask("/permission")
+    wait(function()
+      return #asked == 1
+    end)
+    api.cancel_turn(sid)
+    local res = finish()
+    assert.are.equal("cancelled", res.stopReason)
+    -- The withdrawn question can no longer be answered.
+    local _, err = call(function(cb)
+      api.answer(asked[1].questionId, "1", cb)
+    end)
+    assert.is_truthy(err)
+  end)
+
+  it("writes into an open buffer and saves it", function()
+    start()
+    new_session()
+    local path = root .. "/notes.txt"
+    vim.fn.writefile({ "old" }, path)
+    vim.cmd.edit(vim.fn.fnameescape(path))
+    local buf = vim.api.nvim_get_current_buf()
+    ask("/write_file notes.txt new text")()
+    assert.are.same({ "new text" }, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+    assert.is_false(vim.bo[buf].modified)
+    assert.are.same({ "new text" }, vim.fn.readfile(path))
+    vim.cmd("bwipeout! " .. buf)
+  end)
+
+  it("writes a file that isn't open, creating its directory", function()
+    start()
+    new_session()
+    ask("/write_file deep/dir/out.txt hi there")()
+    assert.are.same({ "hi there" }, vim.fn.readfile(root .. "/deep/dir/out.txt"))
+  end)
+
+  describe("outside the workspace", function()
+    local outside
+
+    --- A directory outside the workspace holding `name` with `text`.
+    local function outside_file(name, text)
+      outside = outside
+        or vim.fs.normalize(assert(vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)/") or "/tmp")))
+          .. "/agentic-outside-"
+          .. tostring(vim.uv.hrtime())
+      vim.fn.mkdir(outside, "p")
+      vim.fn.writefile({ text }, outside .. "/" .. name)
+      return outside .. "/" .. name
+    end
+
+    --- Answers the next question with the option `id`; returns the question.
+    local function answer_next(id)
+      local n = #asked + 1
+      wait(function()
+        return #asked >= n
+      end, "a question")
+      api.answer(asked[n].questionId, id)
+      return asked[n]
+    end
+
+    after_each(function()
+      if outside then
+        vim.fn.delete(outside, "rf")
+        outside = nil
+      end
+    end)
+
+    it("asks before reading, and remembers 'allow for this session' per directory", function()
+      start()
+      new_session()
+      local a = outside_file("a.txt", "secret a")
+      local b = outside_file("b.txt", "secret b")
+
+      local finish = ask("/read_file " .. a)
+      local q = answer_next("session")
+      finish()
+      assert.is_truthy(q.question:find("wants to read outside the workspace", 1, true))
+      assert.are.same(
+        { "once", "session", "deny" },
+        vim.tbl_map(function(o)
+          return o.id
+        end, q.options)
+      )
+      assert.is_truthy(said():find("secret a", 1, true))
+
+      -- Same directory, same session: no question.
+      local before = #asked
+      ask("/read_file " .. b)()
+      assert.are.equal(before, #asked)
+      assert.is_truthy(said():find("secret b", 1, true))
+
+      -- Reads were allowed, writes were not.
+      finish = ask("/write_file " .. outside .. "/c.txt hi")
+      answer_next("once")
+      finish()
+      assert.are.same({ "hi" }, vim.fn.readfile(outside .. "/c.txt"))
+    end)
+
+    it("asks again after 'allow once', and fails the request on deny", function()
+      start()
+      new_session()
+      local a = outside_file("a.txt", "secret")
+
+      local finish = ask("/read_file " .. a)
+      answer_next("once")
+      finish()
+      finish = ask("/read_file " .. a)
+      answer_next("deny")
+      local _, err = finish()
+      assert.is_truthy(tostring(assert(err).message):find("denied", 1, true))
+    end)
+
+    it("doesn't remember a session grant in a new session", function()
+      start()
+      new_session()
+      local a = outside_file("a.txt", "secret")
+      local finish = ask("/read_file " .. a)
+      answer_next("session")
+      finish()
+
+      new_session()
+      local before = #asked
+      finish = ask("/read_file " .. a)
+      answer_next("deny")
+      finish()
+      assert.are.equal(before + 1, #asked)
+    end)
+
+    it("treats a symlink inside the workspace that points outside as outside", function()
+      start()
+      new_session()
+      local target = outside_file("key", "private key")
+      assert(vim.uv.fs_symlink(target, root .. "/innocent.txt"))
+
+      local finish = ask("/read_file innocent.txt")
+      local q = answer_next("deny")
+      finish()
+      assert.is_truthy(q.question:find("links to " .. target, 1, true))
+      assert.is_nil(said():find("private key", 1, true))
+    end)
+
+    it("doesn't ask inside the workspace", function()
+      start()
+      new_session()
+      vim.fn.writefile({ "mine" }, root .. "/in.txt")
+      ask("/read_file in.txt")()
+      ask("/write_file sub/new.txt x")()
+      assert.are.equal(0, #asked)
+    end)
+  end)
+
+  it("reads what an open buffer holds, unsaved changes included", function()
+    start()
+    new_session()
+    local path = root .. "/r.txt"
+    vim.fn.writefile({ "on disk" }, path)
+    vim.cmd.edit(vim.fn.fnameescape(path))
+    local buf = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "in buffer", "second" })
+    ask("/read_file r.txt 2 1")()
+    assert.is_truthy(said():find("```\nsecond\n```"))
+    vim.cmd("bwipeout! " .. buf)
+  end)
+
+  it("offers a typed answer on agent questions and puts it in the companion field", function()
+    start()
+    new_session()
+    local finish = ask("/question")
+    wait(function()
+      return #asked == 1
+    end)
+    local q = asked[1]
+    assert.is_true(q.allowCustom)
+    assert.is_truthy(q.question:find("^Which color should the button be%?"))
+    api.answer(q.questionId, "green")
+    finish()
+    assert.is_truthy(said():find('"color_custom":"green"', 1, true))
+  end)
+
+  it("asks a form field by field, in the agent's order", function()
+    start()
+    new_session()
+    local finish = ask("/elicitation")
+    local answers = { "agentic", "12", "Yes", "lua, acp" }
+    for i, answer in ipairs(answers) do
+      wait(function()
+        return #asked == i
+      end, "form field " .. i)
+      api.answer(asked[i].questionId, answer)
+    end
+    finish()
+    assert.is_truthy(asked[1].question:find("^%(1/4%) Project name"))
+    assert.is_false(asked[3].allowCustom)
+    local json = said():match("```json\n(.-)\n```")
+    assert.are.same({ name = "agentic", stars = 12, public = true, tags = { "lua", "acp" } }, vim.json.decode(json))
+  end)
+
+  it("runs agent commands through the editor's terminal requests", function()
+    start()
+    new_session()
+    local finish = ask("/terminal")
+    local function answer(request, params)
+      wait(function()
+        for _, t in ipairs(terminal_requests) do
+          if t.request == request and not t.answered then
+            t.answered = true
+            api.terminal_response(t.params.requestId, { request = request, params = params(t.params) })
+            return true
+          end
+        end
+      end, "terminal " .. request)
+    end
+    answer("create", function(p)
+      assert.are.equal("echo 'hello from the echo agent'", p.command)
+      return { terminalId = p.terminalId }
+    end)
+    answer("wait_exit", function()
+      return { exitStatus = { exitCode = 0 } }
+    end)
+    answer("get_output", function()
+      return { stdout = "hello from the echo agent\n" }
+    end)
+    answer("release", function()
+      return { success = true }
+    end)
+    finish()
+    assert.is_truthy(said():find("Command exited with `0`"))
+  end)
+
+  it("lists, renames, loads and deletes sessions", function()
+    start()
+    local first = new_session()
+    ask("first prompt")()
+    local second = new_session()
+    assert.are_not.equal(first, second)
+
+    local res = call(function(cb)
+      api.list_sessions(nil, cb)
+    end)
+    assert.are.equal(2, #res.sessions)
+
+    call(function(cb)
+      api.rename_session(first, "Renamed", cb)
+    end)
+    res = call(function(cb)
+      api.list_sessions(nil, cb)
+    end)
+    local titles = {}
+    for _, s in ipairs(res.sessions) do
+      titles[s.sessionId] = s.title
+    end
+    assert.are.equal("Renamed", titles[first])
+
+    -- Loading replays the history as session updates.
+    updates = {}
+    call(function(cb)
+      api.load_session(first, cb)
+    end)
+    assert.are.equal(first, state.session_id)
+    assert.are.equal("Echo summary chunk (end)", said())
+
+    call(function(cb)
+      api.delete_session(second, cb)
+    end)
+    res = call(function(cb)
+      api.list_sessions(nil, cb)
+    end)
+    assert.are.equal(1, #res.sessions)
+  end)
+
+  it("drops updates from a session that is no longer active", function()
+    start()
+    local first = new_session()
+    vim.env.ECHO_STUB_DELAY_MS = "30"
+    local finish = ask("/slow 3")
+    wait(function()
+      return #said() > 0
+    end)
+    new_session()
+    local before = #updates
+    api.cancel_turn(first)
+    finish()
+    for i = before + 1, #updates do
+      assert.are_not.equal(first, updates[i].sessionId)
+    end
+  end)
+
+  it("sets config options and remembers the model for new sessions", function()
+    start()
+    local sid = new_session()
+    local res = call(function(cb)
+      api.list_config_options(sid, cb)
+    end)
+    assert.are.same(
+      { "mode", "model", "thought_level" },
+      vim.tbl_map(function(o)
+        return o.id
+      end, res.configOptions)
+    )
+    res = call(function(cb)
+      api.set_config_option("model", "model2", sid, cb)
+    end)
+    assert.are.equal("model2", res.configOptions[2].currentValue)
+    wait(function()
+      return vim.fn.filereadable(agent.defaults_file) == 1
+    end, "the default model to be saved")
+
+    local next_sid = new_session()
+    res = call(function(cb)
+      api.list_config_options(next_sid, cb)
+    end)
+    assert.are.equal("model2", res.configOptions[2].currentValue)
+  end)
+
+  it("signs in when the agent asks for it, then retries", function()
+    start({ providers = { echo = { env = { ECHO_NEEDS_AUTH = "1" } } } })
+    new_session()
+  end)
+
+  it("reports an agent that exits on its own", function()
+    start()
+    new_session()
+    local exited
+    events.on("agent_exit", function(d)
+      exited = d
+    end)
+    vim.fn.jobstop(agent.state.conn.job)
+    wait(function()
+      return exited ~= nil
+    end, "agent_exit")
+    assert.is_nil(state.agent_id)
+    assert.is_nil(state.session_id)
+    assert.is_false(agent.is_running())
+  end)
+
+  it("fails cleanly when the agent CLI is missing", function()
+    for name in pairs(package.loaded) do
+      if name:match("^agentic") then
+        package.loaded[name] = nil
+      end
+    end
+    require("agentic.config").setup({
+      providers = { claude = { name = "Claude", icon = "", cmd = { "no-such-agent-cli" } } },
+    })
+    require("agentic.state").setup()
+    api = require("agentic.rpc.api")
+    agent = require("agentic.acp.agent")
+    local _, err = call(function(cb)
+      api.init("claude", cb)
+    end)
+    assert.is_truthy(assert(err).message:find("no%-such%-agent%-cli"))
+  end)
+end)

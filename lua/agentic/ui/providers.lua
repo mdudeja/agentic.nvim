@@ -1,6 +1,5 @@
---- Provider picker: lists the providers the server knows (falling back to the
---- configured ones), marks the active one and which have a live agent, and
---- switches to the chosen one.
+--- Provider picker: lists the configured providers, marks the active one and
+--- whether its agent is running, and switches to the chosen one.
 ---
 --- Switching tears down the current agent server-side and scopes sessions to
 --- the new provider, so the transcript is reset and that provider's session
@@ -74,15 +73,10 @@ function M.format(p)
   return string.format("%s %s %s%s", p.active and "●" or " ", p.icon, p.name, tag)
 end
 
---- Fetches the provider list; works (from config alone) when the server is
---- down or doesn't implement `client/list_providers`.
+--- Fetches the provider list (from config; marks the running one connected).
 ---@param cb fun(list: Agentic.provider[])
 function M.list(cb)
   local active = util.getState().provider or config.options.provider
-  if not require("agentic.rpc.client").get():is_running() then
-    cb(M.merge(nil, active))
-    return
-  end
   api.list_providers(function(result, err)
     cb(M.merge(not err and result and result.providers or nil, active))
   end)

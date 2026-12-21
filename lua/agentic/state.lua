@@ -128,7 +128,7 @@ function M.update(key, value)
   -- Lists (config options, sessions, contexts) are replaced wholesale; a
   -- deep-extend would merge them by index and leave stale trailing entries.
   if type(value) == "table" and type(self[key]) == "table" and not vim.islist(value) then
-    self[key] = vim.tbl_deep_extend("force", self[key], value)
+    self[key] = vim.tbl_deep_extend("force", self[key] --[[@as table]], value)
   else
     self[key] = value
   end
