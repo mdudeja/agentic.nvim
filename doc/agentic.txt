@@ -1,0 +1,605 @@
+*agentic.txt*  A Neovim client for AI coding agents that speak ACP
+
+==============================================================================
+CONTENTS                                                    *agentic-contents*
+
+  1. Introduction ............................... |agentic-intro|
+  2. Requirements and install ................... |agentic-install|
+  3. Usage ...................................... |agentic-usage|
+  4. Context .................................... |agentic-context|
+  5. Composer and transcript keys ............... |agentic-keys|
+  6. Sessions ................................... |agentic-sessions|
+  7. Review and rollback ........................ |agentic-checkpoints|
+  8. Handoff .................................... |agentic-handoff|
+  9. Skills ..................................... |agentic-skills|
+ 10. Secrets .................................... |agentic-secrets|
+ 11. Notifications .............................. |agentic-notify|
+ 12. MCP (mcphub) ............................... |agentic-mcp|
+ 13. Stats ...................................... |agentic-stats|
+ 14. Agent requests ............................. |agentic-requests|
+ 15. Files agentic keeps ........................ |agentic-files|
+ 16. Commands ................................... |agentic-commands|
+ 17. Global keymaps ............................. |agentic-keymaps|
+ 18. Configuration .............................. |agentic-config|
+ 19. Integrations ............................... |agentic-integrations|
+ 20. Health and troubleshooting ................. |agentic-health|
+
+==============================================================================
+1. INTRODUCTION                                                *agentic-intro*
+
+agentic.nvim talks to AI coding agents over the Agent Client Protocol (ACP):
+Claude (`claude-agent-acp`), Codex (`codex-acp`), Gemini (`gemini --acp`),
+Copilot (`copilot --acp`), OpenCode (`opencode acp`), and `echo`, a scripted
+test agent in this repository.
+
+The plugin starts the agent's CLI itself and speaks ACP to it over stdio, from
+Lua, without blocking the editor. It provides the UI (a transcript and a
+composer), attaches editor context to prompts, and answers the agent's
+requests: permissions, questions, file reads and writes, and terminals.
+
+Each agent CLI uses its own login (the one it uses in your terminal); agentic
+doesn't handle API keys unless you ask it to (|agentic-secrets|).
+
+==============================================================================
+2. REQUIREMENTS AND INSTALL                                  *agentic-install*
+
+- Neovim 0.11 or later.
+- One or more agent CLIs on your `PATH` (see |agentic-intro|). Set
+  `providers.<name>.cmd` to start one differently (|agentic-config|).
+- snacks.nvim for pickers and prompts (otherwise |vim.ui.select()| and
+  |vim.ui.input()|).
+- Optional: mcphub.nvim for MCP servers (|agentic-mcp|), built with bun;
+  render-markdown.nvim, blink.cmp, lualine.nvim, edgy.nvim, which-key.nvim
+  (|agentic-integrations|).
+
+With lazy.nvim: >lua
+    {
+      "mdudeja/agentic.nvim",
+      import = "agentic.deps", -- snacks, mcphub, and the optional integrations
+      opts = { provider = "claude" },
+    }
+<
+Run |:checkhealth| `agentic` to check the Neovim version, the agent CLIs, MCP,
+secrets and skills.
+
+==============================================================================
+3. USAGE                                                       *agentic-usage*
+
+1. |:AgenticToggle| (`<leader>at`) opens the transcript and the composer as a
+   right-hand sidebar. The default provider's agent starts (signing in first
+   if it asks), and the workspace's most recent session continues, or a new
+   one is created (see `resume_last_session`). `<leader>an` starts a fresh
+   session at any time.
+2. Type a prompt in the composer and press `<CR>`. While the composer is
+   empty it shows a hint with the main keys.
+3. Attached context shows as chips under the prompt and is listed under your
+   message in the transcript once sent.
+
+The transcript is shown as markdown (|agentic-markdown|). In it, `gf` or
+`<CR>` opens the file under the cursor in your editor window, and `gx` opens
+web links. Each turn's `## You` header offers a rollback
+(|agentic-checkpoints|).
+
+==============================================================================
+4. CONTEXT                                                   *agentic-context*
+
+Automatically                                           *agentic-auto-context*
+    The file you were last editing is attached to every prompt and shown as a
+    `(current)` chip, with its unsaved contents. If you open the UI from
+    visual mode (`<leader>at` or `<leader>av`), only the selected lines are
+    attached instead, for that one prompt. `<C-x>` in the composer leaves the
+    current file out of the next prompt; `auto_context = false` turns this off.
+
+Mentions (insert mode)                                      *agentic-mentions*
+    Type `@` to complete (needs blink.cmp, |agentic-integrations|):
+
+    `@path/to/file`            the whole file
+    `@path/to/file:10-20`      just those lines (`@file:7` for one line)
+    `@selection`               your last visual selection
+    `@diagnostics`             all current diagnostics
+    `@workspace`               a workspace file outline
+    `@keymaps`                 your normal-mode keymaps
+    `@image` / `@link`         an image picker / a URL prompt
+
+    Mentions are plain text: they stay in the prompt, are highlighted when
+    they resolve, and are read when you send (unsaved buffer contents win over
+    disk). `foo@bar.com` and unknown `@names` are left alone.
+
+Agent slash commands                                  *agentic-slash-commands*
+    Agents may advertise slash commands. Type `/` at the start of the prompt
+    to complete them, or press `/` in normal mode (or |:AgenticCommands|) for
+    a picker. The command is sent as part of the prompt, with the text after
+    it as its input.
+
+Pickers (normal mode in the composer)                        *agentic-pickers*
+    `:`        files (multi-select)
+    `,`        buffers (multi-select)
+    `@s`       tree-sitter scope (function, class)
+    `@v`       the last visual selection
+    `@w` `@W`  workspace outline (cached, rebuilt)
+    `@k`       your normal-mode keymaps
+    `@d`       diagnostics
+    `@i`       an image (inline)
+    `@l`       a URL
+    `<C-c>`    clear picker-staged contexts
+
+    |:AgenticContexts| lists what's staged; |:AgenticClearContexts| clears it.
+
+==============================================================================
+5. COMPOSER AND TRANSCRIPT KEYS                                 *agentic-keys*
+
+Composer (modes n and i unless noted):
+
+    `<CR>` `<C-s>`  send (`<CR>` accepts a completion item while the menu is
+                  open)
+    `<C-c>`         cancel the running turn (when idle: clear staged contexts
+                  in normal mode, leave insert mode in insert mode)
+    `<C-x>`         leave the current file or selection out of the next prompt
+    `<S-Tab>`       cycle mode
+    `<C-o>`         pick model
+    `<M-m>`         pick mode
+    `<M-o>`         pick any agent setting (reasoning effort, fast mode, ...)
+    `<M-s>`         sessions (|agentic-sessions|)
+    `<M-p>`         switch provider
+    `/`             (n) pick an agent slash command
+    `?`             (n) show all composer keys
+    `q`             (n) close the UI
+
+Rebind or disable (`false`) any of them with `composer_keys`
+(|agentic-config|). The transcript and composer windows are 'winfixbuf'.
+
+                                                            *agentic-markdown*
+The transcript is highlighted with the markdown tree-sitter parser (code
+blocks in any language you have a parser for). With render-markdown.nvim set
+up for the `agentic` filetype it's also rendered, as the agent streams.
+`markdown = false` shows plain text.
+
+==============================================================================
+6. SESSIONS                                                 *agentic-sessions*
+
+|:AgenticSessions|, `<leader>as`, `<M-s>` in the composer, or clicking the
+session in lualine opens the workspace's sessions, current first, with a
+details pane. It starts with the active agent's sessions; `<C-a>` toggles to
+every agent's.
+
+- The active agent's sessions come from the agent itself, so sessions started
+  in its own CLI show up too.
+- Other agents' sessions come from agentic's record of the sessions it
+  started or opened (`.agentic/sessions.json`), so the picker opens at once.
+  `:AgenticSessions!` also asks every installed agent for its list (each CLI
+  starts briefly; Gemini runs `gemini --list-sessions`).
+
+Keys in the picker:
+
+    `<CR>`    switch to the session (another agent's switches agent first)
+    `<a-n>`   new session
+    `<a-r>`   rename
+    `<a-d>`   delete (asks first)
+    `<C-a>`   toggle all agents / the active agent
+
+Rename and delete per agent:
+
+    Claude, Codex   rename and delete through the agent
+    OpenCode        rename in agentic only; delete through the agent
+    Copilot         rename in agentic only; delete with its `/session delete`
+    Gemini          rename in agentic only; delete runs
+                    `gemini --delete-session <id>`
+
+"In agentic only" means the name shows in agentic (picker and statusline) but
+not in the agent's own CLI. A name you set wins over the agent's later ones.
+Until an agent names a session, its first prompt is the name. To delete
+another agent's session, switch to that agent first.
+
+On startup (`resume_last_session`) only a session agentic started or opened
+is continued; one that fails to open isn't retried.
+
+==============================================================================
+7. REVIEW AND ROLLBACK                                   *agentic-checkpoints*
+
+Before each of your turns, in a git repository, a checkpoint snapshots the
+whole working tree: tracked files plus untracked files that aren't ignored. It
+is a commit in the reflog of `refs/agentic/checkpoints`, so your index, stash
+and branches aren't touched, and the prompt is sent once it's taken. The
+newest 200 are kept (`checkpoints.keep`). `checkpoints = false` turns them
+off; if a snapshot fails, the turn goes ahead without one.
+
+Review                                                        *agentic-review*
+    When a turn changes files, the transcript ends the turn with
+    `N files changed (+a/-r) — <CR> to review`. That covers every change on
+    disk, whether it came from an edit tool, a shell command or a formatter.
+    |:AgenticReview| (`<leader>ad`) opens the same review for the latest turn.
+
+Rollback                                                    *agentic-rollback*
+    Each turn's `## You` header shows `↺ <CR> to roll back`. `<CR>` there, or
+    picking a checkpoint in |:AgenticCheckpoints| (`<leader>aD`), restores the
+    workspace to how it was before that turn; files created since are deleted.
+    A backup checkpoint is recorded first and shows in the same picker, so a
+    rollback can be undone. A rollback is refused while a turn runs.
+
+Keys in the review window:                               *agentic-review-keys*
+
+    `a` `r`        accept / reject the hunk under the cursor
+    `A` `R`        accept / reject the whole file
+    `]h` `[h`      next / previous hunk
+    `]f` `[f`      next / previous file
+    `<Tab>`        whole files (default) or just the hunks with context
+    `<CR>`         open the file beside its checkpoint version in diff mode
+    `<C-l>`        reload
+    `q` `<Esc>`    close
+
+The changes are already on disk, so accepting only hides a hunk. Rejecting a
+hunk writes the checkpoint's lines back and saves the file (only the buffer,
+if it has unsaved changes). Rejecting a file restores it, or deletes it if the
+turn created it.
+
+==============================================================================
+8. HANDOFF                                                   *agentic-handoff*
+
+|:AgenticHandoff| `[provider]` (`<leader>ah`) moves the current task to another
+agent, or to a fresh session of the same one, for example when an agent is out
+of quota. The notes hold:
+
+- the conversation, taken from the transcript (so it works even if the agent
+  stopped),
+- the files changed since the session's first checkpoint, and their diff.
+
+They're saved in `.agentic/handoffs/`. A new session then opens on the target
+agent with the notes attached and the prompt filled in, ready to send. The
+notification names the first checkpoint: `:AgenticReview <sha>` reviews the
+whole task across both sessions. `handoff.max_transcript_chars` and
+`handoff.max_diff_bytes` limit the notes (the middle is cut).
+
+==============================================================================
+9. SKILLS                                                     *agentic-skills*
+
+One skills directory for every agent: each skill is a directory with a
+`SKILL.md` in `skills.dir` (default `~/.config/agentic/skills`). At startup
+agentic symlinks each one into every installed agent's own skills directory:
+`~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills`, `~/.copilot/skills`,
+`~/.config/opencode/skills`. It links only into agents whose config directory
+exists, never replaces anything that isn't its own link, and removes its links
+when a skill is deleted. `skills.link = false` turns linking off;
+`skills.targets` changes or skips (`false`) an agent's directory.
+
+|:AgenticSkills|            the skills and their links
+`:AgenticSkills sync`       create missing links, remove stale ones
+`:AgenticSkills new [name]` create `<name>/SKILL.md` from a template and open
+                          it; saving links it into every agent
+`:AgenticSkills adopt`      make skills that live elsewhere global
+
+                                                        *agentic-skills-adopt*
+`adopt` offers skills that aren't in the shared directory, for example ones an
+agent's skill creator made while you worked in a project:
+
+- real skill directories in an agent's own skills directory: adopting one
+  moves it into the shared directory and links it back, so that agent keeps
+  it and every other agent gets it;
+- skills in the current repo (`skills.project_dirs`: `.claude/skills`,
+  `.codex/skills`, `.gemini/skills`, `.github/skills`, `.opencode/skills`,
+  `.agentic/skills`): you choose to copy it (the repo keeps its own) or move
+  it out of the repo. Nothing is linked inside a repo, since a committed link
+  to your home directory breaks for others.
+
+Pick one at a time; the picker returns with the rest until you close it. A
+name the shared directory already has is never overwritten.
+
+A tool can ship its own skill: link its directory into the shared one, e.g. >sh
+    ln -s "$(agentic-indexer skill)" ~/.config/agentic/skills/agentic-indexer
+<
+==============================================================================
+10. SECRETS                                                  *agentic-secrets*
+
+Agents that are signed in need no secrets. When an agent needs a key in its
+environment (to use an API key instead of its login, say), a provider's `env`
+value can be a command instead of a string: >lua
+    providers = {
+      claude = { env = {
+        ANTHROPIC_API_KEY = { cmd = { "pass", "show", "api/anthropic" } },
+      } },
+    }
+<
+The command runs each time that agent starts, and its output goes only into
+the agent's environment, never into Neovim's. Any program that prints the
+secret works: `pass show`, `secret-tool lookup` (the desktop keyring, e.g.
+KWallet or GNOME Keyring), `op read` (1Password), `bw get password`
+(Bitwarden). If it fails, the agent doesn't start and the error names the
+variable, never the output.
+
+Setting a key for an agent you're signed into may make it bill the API
+instead of your subscription.
+
+|:checkhealth| `agentic` lists the secret commands and warns about
+credential-like variables in Neovim's environment (every agent and its shell
+commands inherit them) and literal keys in mcphub's `servers.json` (use its
+`${cmd: ...}` there).
+
+==============================================================================
+11. NOTIFICATIONS                                             *agentic-notify*
+
+While Neovim isn't focused, agentic sends a system notification when a turn
+ends (not one you cancelled) and when the agent waits for you: a permission
+request, a question, a form, a sign-in choice. Waiting is announced once per
+absence. While Neovim has focus, only turns of `notify.min_seconds` (30) or
+more are reported, in the editor.
+
+- `notify.method`: `"auto"` (default) uses `notify-send` when there's a
+  desktop session and not over SSH, else the terminal's notification escape
+  code (OSC 777: Ghostty, kitty, WezTerm, foot, ...). Force `"system"` or
+  `"terminal"`, use `"none"`, or pass `function(title, body, kind)`.
+- Inside tmux the escape code needs `set -g allow-passthrough on`.
+- Focus comes from the terminal's focus reports (|FocusLost|,
+  |FocusGained|). If your terminal doesn't send them, set
+  `notify.when = "always"`.
+- Turn-end notifications fade; "waiting" ones are sent as critical and stay
+  until dismissed (depending on your notification server).
+- `notify = false` turns them off.
+
+==============================================================================
+12. MCP (MCPHUB)                                                 *agentic-mcp*
+
+MCP servers come from mcphub.nvim. Its mcp-hub serves every server in
+`~/.config/mcphub/servers.json` at one endpoint, `http://localhost:37373/mcp`,
+and agentic passes that endpoint to every session it starts or opens, for
+every agent that supports HTTP MCP servers (all five do).
+
+- `import = "agentic.deps"` installs mcphub.nvim and builds mcp-hub with bun.
+  agentic's |agentic.setup()| starts it, unless your own spec set mcphub up.
+- A new session waits up to `mcphub.wait_ms` (5000) for an mcp-hub that is
+  still starting. If it isn't answering, the session starts without MCP
+  servers and the log says so once.
+- `mcphub.port` changes the port; `mcphub.opts` is merged over what agentic
+  passes to mcphub's setup(); `mcphub = false` turns MCP off.
+- Manage the servers themselves with `:MCPHub`.
+
+==============================================================================
+13. STATS                                                      *agentic-stats*
+
+|:AgenticStats| `[provider] [days]` (`<leader>aS`) opens a report:
+
+- each agent's own stats command where it has one: `opencode stats`, and
+  `ccusage` for Claude when it's installed;
+- the slash command to send otherwise (`/usage` for Codex and Copilot,
+  `/stats` for Gemini);
+- the tokens logged in this workspace, per agent and model.
+
+Each turn's token usage, as the agent reports it, is appended to
+`.agentic/tokens.jsonl` (`stats.token_log = false` stops it). `stats.days`
+sets the default period; `stats.providers.<name>` adds or overrides a stats
+command (`{ cmd = { ... } }` with `$DAYS` and `$SINCE`, or
+`{ interactive = "/usage" }`), or hides an agent (`false`).
+
+==============================================================================
+14. AGENT REQUESTS                                          *agentic-requests*
+
+Permissions
+    A picker of the options the agent offers. Review what an edit did after
+    the turn (|agentic-review|).
+
+Questions and forms
+    Forms are asked one field at a time; choice fields also accept a typed
+    answer ("Type your own answer...").
+
+File reads and writes                                             *agentic-fs*
+    Buffer-aware: a read sees an open buffer's unsaved text; a write goes
+    into the open buffer and saves it. A read or write outside the workspace
+    (symlinks resolved) asks first: allow once, allow for the rest of the
+    session (that directory, that kind of access), or deny. This covers only
+    files the agent accesses through the editor; agents that use their own
+    file tools or a shell follow their own permission modes.
+
+Terminals                                                   *agentic-terminal*
+    Commands run in an agent shell, a hidden terminal running your shell,
+    reused while idle (another opens only when commands overlap). With
+    snacks.nvim these are `Snacks.terminal`s. |:AgenticTerminals| shows one.
+
+==============================================================================
+15. FILES AGENTIC KEEPS                                        *agentic-files*
+
+Everything lives in the workspace's `.agentic/` directory. When agentic
+creates it, it adds a `.gitignore` of `*` inside, so none of it is committed.
+
+    `sessions.json`    the session record (|agentic-sessions|)
+    `defaults.json`    the model last picked for each agent
+    `tokens.jsonl`     the token log (|agentic-stats|)
+    `handoffs/`        handoff notes (|agentic-handoff|)
+
+Checkpoints live in git (`refs/agentic/checkpoints`), never in `.agentic/`.
+
+==============================================================================
+16. COMMANDS                                                *agentic-commands*
+
+:AgenticToggle                                                *:AgenticToggle*
+    Open or close the UI.
+
+:AgenticProviders                                          *:AgenticProviders*
+    Provider picker (active first, running agents marked).
+
+:AgenticProvider [name]                                      *:AgenticProvider*
+    Switch provider. The transcript resets and that provider's last session
+    continues.
+
+:AgenticSessions[!]                                          *:AgenticSessions*
+    The sessions view (|agentic-sessions|). With `!`, also ask every
+    installed agent.
+
+:AgenticNewSession [name]                                  *:AgenticNewSession*
+    Start a new session.
+
+:AgenticRenameSession [name]                            *:AgenticRenameSession*
+    Rename the active session.
+
+:AgenticDeleteSession                                   *:AgenticDeleteSession*
+    Delete the active session.
+
+:AgenticCancel                                                *:AgenticCancel*
+    Cancel the running turn; pending permission prompts are rejected.
+
+:AgenticCommands                                            *:AgenticCommands*
+    Pick an agent slash command.
+
+:AgenticModel                                                  *:AgenticModel*
+    Pick the model.
+
+:AgenticMode [next]                                             *:AgenticMode*
+    Pick the mode, or cycle to the next.
+
+:AgenticSettings [id]                                        *:AgenticSettings*
+    Pick any setting the agent exposes, then its value. With an id
+    (completed), go straight to that setting.
+
+:AgenticReview [sha]                                          *:AgenticReview*
+    Review the changes since the latest turn's checkpoint, or since `sha`.
+
+:AgenticCheckpoints                                      *:AgenticCheckpoints*
+    Checkpoint picker: `<CR>` rolls back, `<C-r>` reviews.
+
+:AgenticRollback [sha]                                      *:AgenticRollback*
+    Roll back to checkpoint `sha` (asks first). Without one, opens the
+    checkpoint picker.
+
+:AgenticHandoff [provider]                                   *:AgenticHandoff*
+    Continue this session's task on another agent (|agentic-handoff|).
+
+:AgenticSkills [sync | new [name] | adopt]                    *:AgenticSkills*
+    Skills shared by every agent (|agentic-skills|).
+
+:AgenticStats [provider] [days]                                *:AgenticStats*
+    Usage stats (|agentic-stats|).
+
+:AgenticContexts                                            *:AgenticContexts*
+    Show the staged contexts.
+
+:AgenticClearContexts                                  *:AgenticClearContexts*
+    Clear the staged contexts.
+
+:AgenticTerminals                                          *:AgenticTerminals*
+    Show the agent's terminal (a picker when there are several).
+
+:AgenticLog                                                      *:AgenticLog*
+    Open the log buffer, including the agent's stderr.
+
+:AgenticDispose                                              *:AgenticDispose*
+    Stop the agent.
+
+==============================================================================
+17. GLOBAL KEYMAPS                                           *agentic-keymaps*
+
+    `<leader>at`  (n, v) toggle the UI (from visual mode: with the selection)
+    `<leader>av`  (v) ask about the selection
+    `<leader>an`  new session
+    `<leader>as`  sessions
+    `<leader>ap`  switch provider
+    `<leader>am`  pick model
+    `<leader>ao`  pick mode
+    `<leader>ac`  agent settings
+    `<leader>ax`  cancel the running turn
+    `<leader>ad`  review the latest turn's changes
+    `<leader>aD`  checkpoints (roll back, review)
+    `<leader>ah`  hand off to another agent
+    `<leader>aS`  usage stats
+
+`keys` in the config adds more (|agentic-config|).
+
+==============================================================================
+18. CONFIGURATION                                             *agentic-config*
+
+                                                             *agentic.setup()*
+`require("agentic").setup(opts)`; lazy.nvim's `opts` calls it. Defaults: >lua
+    require("agentic").setup({
+      debug = false,
+      provider = "echo",        -- the default agent
+      providers = {             -- each may set `cmd = { ... }`, `env = { ... }`
+        claude = { name = "Claude", icon = "..." },
+        codex = { name = "Codex", icon = "..." },
+        gemini = { name = "Gemini", icon = "..." },
+        copilot = { name = "Copilot", icon = "..." },
+        opencode = { name = "OpenCode", icon = "..." },
+        echo = { name = "Echo", icon = "..." },
+      },
+      root = nil,               -- workspace root; nil: the cwd
+      views = {                 -- window layout (see below)
+        main = { split = "right", padding = 1, size = { width = 0.33 } },
+        chat = { anchor = "main", split = "below", padding = 1,
+                 size = { height = 0.2 } },
+      },
+      markdown = true,          -- |agentic-markdown|
+      auto_context = true,      -- |agentic-auto-context|
+      resume_last_session = true,
+      mcphub = {                -- |agentic-mcp|, or false
+        enabled = true, port = 37373, runner = "bun", wait_ms = 5000,
+        opts = {},
+      },
+      checkpoints = {           -- |agentic-checkpoints|, or false
+        enabled = true,
+        ref = "refs/agentic/checkpoints",
+        exclude = { ":(exclude,glob)**/.agentic/**" },
+        keep = 200, prune_every = 20,
+        identity = { name = "agentic", email = "agentic@localhost" },
+        title_max = 72,
+      },
+      stats = {                 -- |agentic-stats|
+        days = 7, timeout_ms = 15000, token_log = true, providers = {},
+      },
+      notify = {                -- |agentic-notify|, or false
+        enabled = true, method = "auto", when = "unfocused",
+        turn_end = true, waiting = true, min_seconds = 30,
+      },
+      skills = {                -- |agentic-skills|
+        dir = "{xdg_config}/agentic/skills", link = true, targets = {},
+      },
+      handoff = { max_transcript_chars = 60000, max_diff_bytes = 60000 },
+      composer_keys = {         -- |agentic-keys|; false disables one
+        submit = { "<CR>", "<C-s>" }, cycle_mode = "<S-Tab>",
+        pick_model = "<C-o>", pick_mode = "<M-m>", pick_setting = "<M-o>",
+        sessions = "<M-s>", pick_provider = "<M-p>", commands = "/",
+        toggle_auto_context = "<C-x>", cancel_turn = "<C-c>",
+        clear_contexts = "<C-c>", help = "?", close = "q",
+      },
+      keys = {},                -- extra global keymaps
+    })
+<
+`{xdg_config}` is `$XDG_CONFIG_HOME`, or `~/.config`.
+
+`providers.<name>.cmd` starts an agent with another command, e.g. a wrapper
+script; `env` adds to its environment (|agentic-secrets| for commands).
+
+Views: by default a right-hand sidebar of plain splits (edgy.nvim manages
+them when present). For floats, set `relative = "editor"` plus `position`
+(`topright`, `right`, `below`, `floating`, ...), `border` and `title` on each
+view; `chat` with `anchor = "main"` and `position = "below"` docks under the
+transcript.
+
+==============================================================================
+19. INTEGRATIONS                                        *agentic-integrations*
+
+With `import = "agentic.deps"`, these plugins are extended when you have them:
+
+- blink.cmp: the `agentic` source for `@` mentions and `/` commands. In the
+  composer the menu opens by itself only for those.
+- render-markdown.nvim: renders the transcript (|agentic-markdown|).
+- edgy.nvim: docks the transcript and composer in the right edgebar.
+- lualine.nvim: the `agentic` extension draws the statusline and per-window
+  headers. Click the model or mode to pick it, the session to open the
+  sessions view, and `stop` to cancel a turn. Components can also be placed
+  anywhere: `{ "agentic", item = "model" }` (items: title, provider, model,
+  mode, status, session, context, usage, cancel).
+- which-key.nvim: the `<leader>a` group.
+
+Without lualine, agentic draws its own winbar.
+
+Copilot's next edit suggestions (NES) aren't part of agentic; use
+sidekick.nvim for them.
+
+==============================================================================
+20. HEALTH AND TROUBLESHOOTING                                *agentic-health*
+
+|:checkhealth| `agentic` checks the Neovim version, each agent CLI, snacks.nvim,
+mcphub and mcp-hub, secret commands and leaked credentials, and skill links.
+
+- |:AgenticLog| shows agentic's log and the agent's stderr. `debug = true`
+  logs more.
+- An agent that exits on its own is reported with the end of its stderr.
+- If a session won't continue on startup, agentic starts a new one and
+  doesn't retry that session again.
+
+ vim:tw=78:ts=8:ft=help:norl:

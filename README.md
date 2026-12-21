@@ -140,7 +140,11 @@ replace them.
 Rebind or disable (`false`) any of these via `composer_keys`. Globally:
 `<leader>am` model, `<leader>ao` mode, `<leader>ac` agent settings,
 `<leader>as` sessions, `<leader>ap` provider, `<leader>an` new session,
-`<leader>ax` cancel the running turn.
+`<leader>ax` cancel the running turn, `<leader>ad` review, `<leader>aD`
+checkpoints, `<leader>ah` handoff, `<leader>aS` stats.
+
+`:help agentic` has all of this inside Neovim (`:h :AgenticHandoff`,
+`:h agentic-notify`, …).
 
 ### Sessions
 
@@ -306,12 +310,21 @@ lua/agentic/
   keymaps.lua         global + composer keymaps
   autocmds.lua        resize/visibility/lifecycle
   acp/                ACP client: jsonrpc, agent, permission, elicitation, fs,
-                      terminal, content (contexts → prompt blocks), questions, events
+                      terminal, content (contexts → prompt blocks), questions,
+                      events, async, records (session record), listing (other
+                      agents' sessions), checkpoints (git)
   rpc/api.lua         the calls the UI makes
+  checkpoints.lua     turn checkpoints in the transcript (rollback, review line)
+  handoff.lua         :AgenticHandoff
+  skills.lua          shared skills directory (sync, new, adopt)
+  secrets.lua         secret commands for agents' environments
+  notify.lua          turn-end / waiting notifications
+  mcp.lua             mcphub endpoint for sessions
+  stats.lua           :AgenticStats and the token log
   context/init.lua    EditorContext provider (pickers → staged contexts)
   context/mentions.lua  `@` mention parsing/resolution
   cmp/blink.lua       blink.cmp source for `@` mentions
-  deps/init.lua       lazy.nvim specs: snacks + optional edgy/blink/lualine/which-key integration
+  deps/init.lua       lazy.nvim specs: snacks, mcphub + optional integrations
   ui/
     main.lua          transcript buffer + agent event wiring
     chat.lua          composer/input buffer
@@ -319,12 +332,17 @@ lua/agentic/
     markdown.lua      transcript as markdown (tree-sitter, render-markdown.nvim)
     question.lua      questions (permissions, forms, sign-in choice)
     terminal.lua      agent shells for terminal requests
-    diff.lua          tool-call diff review
+    review.lua        review of a checkpoint's changes
+    checkpoints.lua   checkpoint picker
     log.lua           log buffer
     settings.lua      agent config option pickers (model, mode, any other) and mode cycling
     sessions.lua      sessions view (capability-aware actions)
+    providers.lua     provider picker and switching
+    slash.lua         agent slash commands
+    scratch.lua       report windows (stats, skills)
     statusline.lua    status parts + fallback winbar when lualine isn't set up
     win.lua           window base (split + floating views, padding, borders)
+doc/agentic.txt       :help agentic
 ```
 
 ## Integrations
