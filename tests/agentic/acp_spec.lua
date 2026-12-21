@@ -128,6 +128,113 @@ describe("acp backend", function()
     end, "available commands")
   end)
 
+  describe("notifications", function()
+    local sent, notified
+
+    --- Starts with notifications collected instead of shown.
+    local function start_notify(notify_opts)
+      start({ notify = vim.tbl_extend("force", {
+        method = function(title, body, kind)
+          sent[#sent + 1] = { title = title, body = body, kind = kind }
+        end,
+      }, notify_opts or {}) })
+      require("agentic.notify").setup()
+      notified = {}
+      local util = require("agentic.util")
+      ---@diagnostic disable-next-line: duplicate-set-field
+      util.notify = function(msg)
+        notified[#notified + 1] = msg
+      end
+    end
+
+    before_each(function()
+      sent = {}
+    end)
+
+    after_each(function()
+      vim.api.nvim_exec_autocmds("FocusGained", {})
+    end)
+
+    it("sends a turn's end while Neovim isn't focused", function()
+      start_notify()
+      new_session()
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      ask("hello")()
+      assert.are.equal(1, #sent)
+      assert.are.same({ "Echo · " .. vim.fs.basename(root), "Turn finished after 0s", "turn_end" }, {
+        sent[1].title,
+        sent[1].body,
+        sent[1].kind,
+      })
+    end)
+
+    it("reports only long turns, in the editor, while focused", function()
+      start_notify()
+      new_session()
+      ask("hello")()
+      assert.are.same({}, sent)
+      assert.are.same({}, notified)
+
+      start_notify({ min_seconds = 0 })
+      new_session()
+      ask("hello")()
+      assert.are.same({}, sent)
+      assert.are.same({ "Turn finished after 0s" }, notified)
+    end)
+
+    it("doesn't report a turn you cancelled", function()
+      start_notify()
+      local sid = new_session()
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      vim.env.ECHO_STUB_DELAY_MS = "30"
+      local finish = ask("/slow 5")
+      wait(function()
+        return #said() > 0
+      end, "streaming to start")
+      call(function(cb)
+        api.cancel_turn(sid, cb)
+      end)
+      finish()
+      assert.are.same({}, sent)
+    end)
+
+    it("announces a wait once per absence", function()
+      start_notify({ turn_end = false })
+      new_session()
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      local function permission(n)
+        local finish = ask("/permission src/a.ts")
+        wait(function()
+          return #asked == n
+        end, "the permission question")
+        call(function(cb)
+          api.answer(asked[n].questionId, "allow-once", cb)
+        end)
+        finish()
+      end
+      permission(1)
+      assert.are.equal(1, #sent)
+      assert.are.same({ "Waiting for you: permission for Edit src/a.ts", "waiting" }, { sent[1].body, sent[1].kind })
+      permission(2)
+      assert.are.equal(1, #sent, "a second wait in the same absence adds nothing")
+      vim.api.nvim_exec_autocmds("FocusGained", {})
+      vim.api.nvim_exec_autocmds("FocusLost", {})
+      permission(3)
+      assert.are.equal(2, #sent)
+    end)
+
+    it("builds the terminal escape code, wrapped for tmux", function()
+      start_notify()
+      local notify = require("agentic.notify")
+      local tmux = vim.env.TMUX
+      vim.env.TMUX = nil
+      assert.are.equal("\27]777;notify;A, b;line one line two\27\\", notify.osc("A; b", "line one\nline two"))
+      vim.env.TMUX = "/tmp/tmux-1/default,1,0"
+      assert.are.equal("\27Ptmux;\27\27]777;notify;t;b\27\27\\\27\\", notify.osc("t", "b"))
+      vim.env.TMUX = tmux
+    end)
+  end)
+
   describe("checkpoints", function()
     local function git(...)
       local out = vim.fn.system(vim.list_extend({ "git", "-C", root }, { ... }))

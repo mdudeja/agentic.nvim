@@ -371,6 +371,25 @@ Without lualine (or without the extension), agentic falls back to its own
 winbar: a title, `<icon> Provider model (mode)`, a status dot, and the session,
 plus a clickable `󰓛 stop` button while a turn runs.
 
+## Notifications
+
+While Neovim isn't focused, agentic sends a system notification when a turn
+ends (one you cancelled isn't reported) and when the agent is waiting for you:
+a permission request, a question, a form, a sign-in choice. Waiting is
+announced once per absence; more questions while you're away don't add more.
+While Neovim has focus, only turns of 30 s or more (`notify.min_seconds`) are
+reported, in the editor.
+
+- How: `notify.method = "auto"` uses `notify-send` when there's a desktop
+  session (not over SSH), else the terminal's notification escape code
+  (OSC 777: Ghostty, kitty, WezTerm, foot, …). Force one with `"system"` or
+  `"terminal"`, or pass `function(title, body, kind)`. Inside tmux the escape
+  code needs `set -g allow-passthrough on`.
+- Focus comes from the terminal's focus reports (`FocusLost` /
+  `FocusGained`). If your terminal doesn't send them, set
+  `notify.when = "always"`.
+- `notify = false` turns notifications off.
+
 ## MCP
 
 MCP servers come from [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim).
@@ -442,6 +461,13 @@ require("agentic").setup({
     keep = 200, -- newest kept, pruned every `prune_every` turns
     prune_every = 20,
     exclude = { ":(exclude,glob)**/.agentic/**" }, -- pathspecs never snapshotted
+  },
+  notify = { -- or false
+    method = "auto", -- "system" (notify-send), "terminal" (OSC 777), "none", or fun(title, body, kind)
+    when = "unfocused", -- or "always"
+    turn_end = true,
+    waiting = true, -- permission requests, questions, forms
+    min_seconds = 30, -- while focused, report turns at least this long in the editor
   },
   stats = {
     days = 7, -- default period for :AgenticStats

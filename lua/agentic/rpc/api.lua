@@ -286,12 +286,15 @@ function M.ask(prompt, contexts, cb)
     update("session_name", M.display_title(session_id, title))
   end
   local provider = active_provider()
+  local started = vim.uv.hrtime()
   -- The checkpoint is taken before anything is sent, so it holds the tree as
   -- it was before the turn.
   M._checkpoint_turn(session_id, prompt, function()
     require("agentic.acp.content").prompt(prompt, contexts or {}, function(blocks)
       agent.prompt(session_id, blocks, function(res, err)
         update("streaming", false)
+        local seconds = (vim.uv.hrtime() - started) / 1e9
+        require("agentic.notify").turn_end(seconds, res and res.stopReason, err)
         if err then
           return reply(cb, nil, err)
         end

@@ -19,6 +19,7 @@ function M.setup(options)
   require("agentic.autocmds").setup()
   require("agentic.keymaps").setup()
   require("agentic.mcp").setup()
+  require("agentic.notify").setup()
   M.did_setup = true
 end
 

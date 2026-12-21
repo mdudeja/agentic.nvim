@@ -54,6 +54,7 @@ function M.request(params, tool_call, respond)
   questions.ask({
     questionId = tool_call.toolCallId and ("permission_" .. tool_call.toolCallId) or nil,
     sessionId = params.sessionId,
+    summary = "permission for " .. M.describe(tool_call),
     question = string.format(
       "Permission Requested: %s\n\nOptions:\n%s\n\nEnter the number of your choice:",
       M.describe(tool_call),

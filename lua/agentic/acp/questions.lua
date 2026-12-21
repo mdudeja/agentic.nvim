@@ -15,6 +15,7 @@ local M = {}
 ---@field options Agentic.acp.QuestionOption[]?
 ---@field allowCustom boolean?
 ---@field sessionId string? -- ACP session it belongs to (withdrawn when its turn is cancelled)
+---@field summary string? -- one line for a notification (default: the question's first line)
 
 ---@type table<string, { cb: fun(answer: string?), session: string? }>
 local pending = {}
@@ -37,6 +38,7 @@ function M.ask(q, cb)
     options = q.options,
     allowCustom = q.allowCustom,
   })
+  require("agentic.notify").waiting(q.summary or tostring(q.question or ""):match("^[^\n]*") or "")
 end
 
 ---@param id string

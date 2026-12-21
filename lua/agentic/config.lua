@@ -39,6 +39,7 @@
 ---@field mcphub Agentic.config.mcphub|false? -- MCP through mcphub.nvim (`false` turns it off)
 ---@field checkpoints Agentic.config.checkpoints|false? -- git snapshot before each turn (`false` turns it off)
 ---@field stats Agentic.config.stats? -- `:AgenticStats` and the token log
+---@field notify Agentic.config.notify|false? -- turn-end and waiting notifications (`false` turns them off)
 ---@field resume_last_session boolean?
 ---@field composer_keys table<string, string|string[]|false>?
 ---@field keys table<string, { action: string|fun(self: Agentic.ui.main), desc: string, mode: string|string[] }>?
@@ -151,6 +152,22 @@ local defaults = {
     timeout_ms = 15000,
     token_log = true,
     providers = {},
+  },
+
+  -- Notifications. While Neovim isn't focused (as the terminal reports it),
+  -- a turn ending and the agent waiting for an answer send a system
+  -- notification; while it is, only turns of `min_seconds` or more are
+  -- reported, in the editor. `method`: "auto" (notify-send with a desktop
+  -- session, else the terminal's OSC 777), "system", "terminal", "none", or
+  -- fun(title, body, kind). `when = "always"` notifies even when focused.
+  -- `notify = false` turns them off.
+  notify = {
+    enabled = true,
+    method = "auto",
+    when = "unfocused",
+    turn_end = true,
+    waiting = true,
+    min_seconds = 30,
   },
 
   -- Attach the file you were last editing (or the selection you opened the UI

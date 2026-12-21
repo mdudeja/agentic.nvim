@@ -225,6 +225,7 @@ function M.guard(access, path, root, session_id, cb)
   questions.ask({
     questionId = string.format("fs_outside_workspace_%s", verb),
     sessionId = session_id,
+    summary = string.format("permission to %s %s (outside the workspace)", verb, path),
     question = string.format("The agent wants to %s outside the workspace (%s):\n%s\n\nAllow it?", verb, root, shown),
     options = options,
   }, function(answer)
