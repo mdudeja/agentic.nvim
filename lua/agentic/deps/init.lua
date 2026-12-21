@@ -76,10 +76,11 @@ return {
     end,
   },
   {
-    -- Renders the transcript's markdown (`markdown = true`, the default).
+    -- Renders markdown files, and the transcript (`markdown = true`, the
+    -- default).
     "MeanderingProgrammer/render-markdown.nvim",
     optional = true,
-    ft = { "agentic" },
+    ft = { "markdown", "agentic" },
     opts = function(_, opts)
       opts.file_types = opts.file_types or { "markdown" }
       if not vim.tbl_contains(opts.file_types, "agentic") then

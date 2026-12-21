@@ -576,7 +576,8 @@ With `import = "agentic.deps"`, these plugins are extended when you have them:
 
 - blink.cmp: the `agentic` source for `@` mentions and `/` commands. In the
   composer the menu opens by itself only for those.
-- render-markdown.nvim: renders the transcript (|agentic-markdown|).
+- render-markdown.nvim: loaded for markdown files and the transcript, which
+  it renders too (|agentic-markdown|).
 - edgy.nvim: docks the transcript and composer in the right edgebar.
 - lualine.nvim: the `agentic` extension draws the statusline and per-window
   headers. Click the model or mode to pick it, the session to open the

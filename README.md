@@ -354,8 +354,9 @@ doc/agentic.txt       :help agentic
   (`agentic_input`) to `{ "agentic", "buffer" }`. In the composer the menu
   auto-opens only while typing an `@` mention or a leading `/` command, even if
   you keep `auto_show = false` elsewhere; ordinary words don't pop it up.
-- **render-markdown.nvim**: adds the `agentic` filetype to its `file_types`
-  (and lazy-loads on it), so the transcript is rendered as markdown.
+- **render-markdown.nvim**: loads it for markdown files and the transcript,
+  and adds the `agentic` filetype to its `file_types` (keeping `markdown`), so
+  the transcript is rendered as markdown too.
 - **edgy.nvim**: docks the transcript and composer in the right edgebar.
 - **lualine.nvim**: enables the `agentic` extension. It draws the statusline
   (title · provider · model · mode · contexts · status · session) and a header
