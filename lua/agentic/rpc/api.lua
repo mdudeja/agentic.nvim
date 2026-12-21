@@ -6,7 +6,18 @@ local M = {}
 
 local agent = require("agentic.acp.agent")
 local events = require("agentic.acp.events")
+local records = require("agentic.acp.records")
 local state = require("agentic.state")
+
+---@return string
+local function root()
+  return require("agentic.config").root()
+end
+
+---@return string
+local function active_provider()
+  return agent.state.provider or state.get().provider or require("agentic.config").options.provider
+end
 
 ---@param key string
 ---@param value any
@@ -37,6 +48,48 @@ local function on_agent_ready(res)
   -- Replace, never merge: a new provider's capabilities stand alone.
   state.get().agent_capabilities = res.agentCapabilities
   state.changed()
+end
+
+--- Titles the agent gives the active session are recorded (and shown, unless
+--- the user set one).
+events.on("session_update", function(data)
+  local u = data.update or {}
+  if data.updateType == "session_info_update" and type(u.title) == "string" and data.sessionId then
+    records.touch(root(), active_provider(), data.sessionId, { title = u.title })
+  end
+end)
+
+--- The title to show for one of the active agent's sessions: the user's own
+--- (set where the agent can't rename), else `agent_title`.
+---@param session_id string
+---@param agent_title string?
+---@return string?
+function M.display_title(session_id, agent_title)
+  local r = records.get(root(), active_provider(), session_id)
+  return r and r.custom_title or agent_title
+end
+
+--- How each session operation works for `provider`'s sessions:
+---   * rename: "agent" (`session/set_title`) or "local" (only agentic shows it)
+---   * delete: "agent" (`session/delete`), "cli" (Gemini) or nil, with a reason
+--- Another provider's sessions can only be renamed locally until it's active.
+---@param provider string
+---@return { rename: "agent"|"local", delete: "agent"|"cli"|nil, delete_reason: string? }
+function M.session_ops(provider)
+  local active = provider == active_provider() and agent.is_running()
+  local ops = { rename = (active and agent.can("sessionCapabilities.title")) and "agent" or "local" }
+  if not active then
+    ops.delete_reason = "switch to " .. require("agentic.config").provider_info(provider).name .. " first"
+  elseif agent.can("sessionCapabilities.delete") then
+    ops.delete = "agent"
+  elseif provider == "gemini" then
+    ops.delete = "cli"
+  elseif provider == "copilot" then
+    ops.delete_reason = "delete it with Copilot's own `/session delete` command"
+  else
+    ops.delete_reason = "the agent can't delete sessions"
+  end
+  return ops
 end
 
 --- The agent stopped on its own (crashed, failed to sign in, killed).
@@ -121,8 +174,9 @@ function M.new_session(name, cb)
     update("session_id", res.sessionId)
     update("session_name", name)
     update("quota", nil) -- usage is per session
-    if name and name ~= "" and agent.can("sessionCapabilities.title") then
-      agent.set_title(res.sessionId, name, function() end)
+    records.touch(root(), active_provider(), res.sessionId, { prompted = false })
+    if name and name ~= "" then
+      M.rename_session(res.sessionId, name)
     end
     reply(cb, { success = true, sessionId = res.sessionId })
   end)
@@ -134,10 +188,16 @@ end
 local function open_session(how, session_id, cb)
   agent.open_session(how, session_id, function(res, err)
     if err then
+      -- Don't try to continue it automatically again.
+      local r = records.get(root(), active_provider(), session_id)
+      if r then
+        records.touch(root(), active_provider(), session_id, { prompted = false, updated = r.updated })
+      end
       return reply(cb, nil, err)
     end
     update("session_id", session_id)
     update("quota", nil) -- usage is per session
+    records.touch(root(), active_provider(), session_id)
     reply(cb, res)
   end)
 end
@@ -154,33 +214,62 @@ function M.resume_session(session_id, cb)
   open_session("resume", session_id, cb)
 end
 
+--- Renames a session: through the agent when it can (`session/set_title`),
+--- else only in agentic's record.
 ---@param session_id string
 ---@param new_name string
 ---@param cb? fun(result: table?, err: table?)
-function M.rename_session(session_id, new_name, cb)
-  agent.set_title(session_id, new_name, function(res, err)
+---@param provider? string defaults to the active one
+function M.rename_session(session_id, new_name, cb, provider)
+  provider = provider or active_provider()
+  local function done()
+    if state.get().session_id == session_id and provider == active_provider() then
+      update("session_name", new_name)
+    end
+    reply(cb, { success = true })
+  end
+  if M.session_ops(provider).rename == "local" then
+    records.touch(root(), provider, session_id, { custom_title = new_name, updated = os.time() })
+    return done()
+  end
+  agent.set_title(session_id, new_name, function(_, err)
     if err then
       return reply(cb, nil, err)
     end
-    if state.get().session_id == session_id then
-      update("session_name", new_name)
-    end
-    reply(cb, vim.tbl_extend("force", { success = true }, res or {}))
+    records.touch(root(), provider, session_id, { title = new_name, custom_title = false })
+    done()
   end)
 end
 
+--- Deletes one of the active agent's sessions: through the agent, or
+--- Gemini's CLI. Other agents can't (see `session_ops`).
 ---@param session_id string
 ---@param cb? fun(result: table?, err: table?)
-function M.delete_session(session_id, cb)
-  agent.delete_session(session_id, function(_, err)
+---@param provider? string defaults to the active one
+function M.delete_session(session_id, cb, provider)
+  provider = provider or active_provider()
+  local ops = M.session_ops(provider)
+  local function done(err)
     if err then
       return reply(cb, nil, err)
     end
-    if state.get().session_id == session_id then
+    records.remove(root(), provider, session_id)
+    if state.get().session_id == session_id and provider == active_provider() then
       update("session_id", nil)
     end
     reply(cb, { success = true })
-  end)
+  end
+  if ops.delete == "agent" then
+    agent.delete_session(session_id, function(_, err)
+      done(err)
+    end)
+  elseif ops.delete == "cli" then
+    require("agentic.acp.listing").gemini_delete(root(), session_id, function(err)
+      done(err and { message = "gemini --delete-session failed: " .. err } or nil)
+    end)
+  else
+    reply(cb, nil, { message = "Can't delete this session: " .. tostring(ops.delete_reason) })
+  end
 end
 
 --- Sends a prompt (with its contexts) to the active session; `cb` runs when
@@ -194,6 +283,14 @@ function M.ask(prompt, contexts, cb)
     return reply(cb, nil, { message = "No active session" })
   end
   update("streaming", true)
+  local r = records.get(root(), active_provider(), session_id)
+  -- Until the agent names it, the first prompt is the title.
+  local title = (r and r.title) or vim.trim(prompt):match("^[^\n]*"):sub(1, 60)
+  records.touch(root(), active_provider(), session_id, { prompted = true, title = title })
+  local name = state.get().session_name
+  if not name or name == "" then
+    update("session_name", M.display_title(session_id, title))
+  end
   require("agentic.acp.content").prompt(prompt, contexts or {}, function(blocks)
     agent.prompt(session_id, blocks, function(res, err)
       update("streaming", false)
@@ -216,16 +313,124 @@ function M.answer(question_id, answer, cb)
   end
 end
 
----@param source string? unused: sessions come from the agent
+---@class Agentic.api.list_opts
+---@field all boolean? -- every agent's sessions, not only the active agent's
+---@field ask_agents boolean? -- also start each other installed agent and ask it (implies `all`)
+
+--- The workspace's sessions, each `{ sessionId, title, updatedAt, provider,
+--- prompted, sources }`. The active agent is asked live (`session/list`);
+--- other agents' sessions come from agentic's record, or from the agents
+--- themselves with `ask_agents`. User-set titles win.
+---@param opts Agentic.api.list_opts?
 ---@param cb? fun(result: table?, err: table?)
-function M.list_sessions(source, cb) ---@diagnostic disable-line: unused-local
-  agent.list_sessions(function(sessions, err)
-    if err then
-      return reply(cb, nil, err)
+function M.list_sessions(opts, cb)
+  opts = type(opts) == "table" and opts or {}
+  local all = opts.all or opts.ask_agents
+  local here = root()
+  local active = active_provider()
+
+  ---@type table<string, table>
+  local merged = {}
+  local order = {}
+  ---@param provider string
+  ---@param raw table
+  ---@param source string
+  local function add(provider, raw, source)
+    local id = raw.sessionId or raw.id
+    if type(id) ~= "string" then
+      return
     end
-    update("sessions", sessions)
-    reply(cb, { success = true, sessions = sessions })
-  end)
+    local k = provider .. "\t" .. id
+    local e = merged[k]
+    if not e then
+      e = { sessionId = id, provider = provider, sources = {} }
+      merged[k] = e
+      order[#order + 1] = k
+    end
+    e.sources[#e.sources + 1] = source
+    local title = raw.title ~= vim.NIL and raw.title or nil
+    if title and title ~= "" and (source ~= "record" or not e.title) then
+      e.title = title
+    end
+    local updated = raw.updatedAt ~= vim.NIL and raw.updatedAt or nil
+    if updated and (not e.updatedAt or source ~= "record") then
+      e.updatedAt = updated
+    end
+  end
+
+  local function finish(err)
+    for _, r in ipairs(records.list(here, not all and active or nil)) do
+      add(r.provider, { sessionId = r.id, title = records.title(r), updatedAt = r.updated }, "record")
+    end
+    local list = {}
+    for _, k in ipairs(order) do
+      local e = merged[k]
+      local r = records.get(here, e.provider, e.sessionId)
+      if r and r.custom_title then
+        e.title = r.custom_title
+      end
+      -- Sessions agentic made and never prompted can't always be reopened.
+      e.prompted = not r or r.prompted ~= false
+      list[#list + 1] = e
+    end
+    update("sessions", list)
+    reply(cb, { success = true, sessions = list, error = err })
+  end
+
+  local pending = 1
+  local errors = {}
+  local function step()
+    pending = pending - 1
+    if pending == 0 then
+      finish(#errors > 0 and table.concat(errors, "; ") or nil)
+    end
+  end
+
+  if opts.ask_agents then
+    local listing = require("agentic.acp.listing")
+    for _, provider in ipairs(require("agentic.config").provider_names()) do
+      if provider ~= active and provider ~= "echo" then
+        local cmd = agent.command(provider)
+        if cmd and vim.fn.executable(cmd[1]) == 1 then
+          pending = pending + 1
+          listing.probe(provider, here, function(sessions, err)
+            if sessions then
+              for _, raw in ipairs(sessions) do
+                add(provider, raw, "agent")
+              end
+            elseif err ~= "can't list sessions" then
+              errors[#errors + 1] = provider .. ": " .. tostring(err)
+            end
+            step()
+          end)
+        end
+      end
+    end
+  end
+
+  if agent.is_running() and agent.can("sessionCapabilities.list") then
+    agent.list_sessions(function(sessions, err)
+      for _, raw in ipairs(sessions or {}) do
+        add(active, raw, "agent")
+      end
+      if err then
+        errors[#errors + 1] = active .. ": " .. tostring(err.message)
+      end
+      step()
+    end)
+  elseif opts.ask_agents and active == "gemini" then
+    require("agentic.acp.listing").gemini_list(here, function(sessions, err)
+      for _, raw in ipairs(sessions or {}) do
+        add(active, raw, "agent")
+      end
+      if err then
+        errors[#errors + 1] = "gemini: " .. tostring(err)
+      end
+      step()
+    end)
+  else
+    step()
+  end
 end
 
 ---@param session_id? string

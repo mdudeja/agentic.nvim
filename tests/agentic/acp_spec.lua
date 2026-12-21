@@ -52,7 +52,7 @@ describe("acp backend", function()
     state = require("agentic.state").get()
     events = require("agentic.acp.events")
     agent = require("agentic.acp.agent")
-    agent.defaults_file = root .. "/.state/defaults.json"
+    require("agentic.acp.records").reset()
     api = require("agentic.rpc.api")
     updates, asked, terminal_requests = {}, {}, {}
     events.on("session_update", function(d)
@@ -479,6 +479,150 @@ describe("acp backend", function()
     end
   end)
 
+  describe("sessions across agents", function()
+    local records
+
+    --- `start` with every real agent CLI hidden, so nothing real is started.
+    local function start_isolated(extra)
+      local providers = {}
+      for _, name in ipairs({ "claude", "codex", "gemini", "copilot", "opencode" }) do
+        providers[name] = { cmd = { "no-such-agent-cli-" .. name } }
+      end
+      start(vim.tbl_deep_extend("force", { providers = providers }, extra or {}))
+      records = require("agentic.acp.records")
+    end
+
+    local function list(opts)
+      return call(function(cb)
+        api.list_sessions(opts, cb)
+      end).sessions
+    end
+
+    local function find(sessions, id)
+      for _, s in ipairs(sessions) do
+        if s.sessionId == id then
+          return s
+        end
+      end
+    end
+
+    it("records sessions: unprompted when new, titled by the first prompt", function()
+      start_isolated()
+      local sid = new_session()
+      assert.is_false(records.get(root, "echo", sid).prompted)
+      ask("fix the flaky test\nmore details")()
+      local r = records.get(root, "echo", sid)
+      assert.is_true(r.prompted)
+      assert.are.equal("fix the flaky test", r.title)
+      -- Kept on disk.
+      call(function(cb)
+        records.flushed(root, cb)
+      end)
+      records.reset()
+      assert.are.equal("fix the flaky test", records.get(root, "echo", sid).title)
+      assert.are.equal(root .. "/.agentic/sessions.json", records.file(root))
+      assert.are.same({ "*" }, vim.fn.readfile(root .. "/.agentic/.gitignore"))
+    end)
+
+    it("lists the active agent's sessions, and other agents' from the record with `all`", function()
+      start_isolated()
+      local sid = new_session()
+      ask("hello")()
+      records.touch(root, "codex", "codex-1", { title = "Codex work", prompted = true })
+
+      local mine = list()
+      assert.is_truthy(find(mine, sid))
+      assert.is_nil(find(mine, "codex-1"))
+
+      local everything = list({ all = true })
+      local theirs = find(everything, "codex-1")
+      assert.are.equal("codex", theirs.provider)
+      assert.are.equal("Codex work", theirs.title)
+      assert.are.same({ "agent", "record" }, find(everything, sid).sources)
+    end)
+
+    it("renames through the agent when it can, else only in the record", function()
+      start_isolated()
+      local sid = new_session()
+      ask("hi")()
+      call(function(cb)
+        api.rename_session(sid, "Via the agent", cb)
+      end)
+      assert.are.equal("Via the agent", find(list(), sid).title)
+      assert.is_nil(records.get(root, "echo", sid).custom_title)
+
+      records.touch(root, "codex", "codex-1", { title = "Old" })
+      call(function(cb)
+        api.rename_session("codex-1", "Mine now", cb, "codex")
+      end)
+      assert.are.equal("Mine now", records.get(root, "codex", "codex-1").custom_title)
+      assert.are.equal("Mine now", find(list({ all = true }), "codex-1").title)
+    end)
+
+    it("keeps a user-set title over the agent's later ones", function()
+      start_isolated()
+      local sid = new_session()
+      records.touch(root, "echo", sid, { custom_title = "My name" })
+      ask("/title Agent name")()
+      assert.are.equal("Agent name", records.get(root, "echo", sid).title)
+      assert.are.equal("My name", api.display_title(sid, "Agent name"))
+    end)
+
+    it("deletes through the agent, and only the active agent's sessions", function()
+      start_isolated()
+      local sid = new_session()
+      ask("hi")()
+      call(function(cb)
+        api.delete_session(sid, cb)
+      end)
+      assert.is_nil(records.get(root, "echo", sid))
+      assert.is_nil(find(list(), sid))
+
+      records.touch(root, "codex", "codex-1", {})
+      local _, err = call(function(cb)
+        api.delete_session("codex-1", cb, "codex")
+      end)
+      assert.is_truthy(assert(err).message:find("switch to Codex first", 1, true))
+      assert.is_truthy(records.get(root, "codex", "codex-1"))
+    end)
+
+    it("asks other installed agents with `ask_agents`", function()
+      start_isolated()
+      local cmd = agent.command("echo")
+      agent.stop()
+      start_isolated({
+        providers = {
+          other = {
+            name = "Other",
+            icon = "",
+            cmd = cmd,
+            env = { ECHO_SEED_SESSIONS = "seed-1=From elsewhere" },
+          },
+        },
+      })
+      new_session()
+      local everything = call(function(cb)
+        api.list_sessions({ ask_agents = true }, cb)
+      end)
+      assert.is_nil(everything.error)
+      local seeded = find(everything.sessions, "seed-1")
+      assert.are.equal("other", seeded.provider)
+      assert.are.equal("From elsewhere", seeded.title)
+      -- Only the agent knows it.
+      assert.are.same({ "agent" }, seeded.sources)
+    end)
+
+    it("stops trying to continue a session that won't open", function()
+      start_isolated()
+      records.touch(root, "echo", "gone", { prompted = true })
+      local _, err = call(function(cb)
+        api.load_session("gone", cb)
+      end)
+      assert.is_truthy(err)
+      assert.is_false(records.get(root, "echo", "gone").prompted)
+    end)
+  end)
+
   it("sets config options and remembers the model for new sessions", function()
     start()
     local sid = new_session()
@@ -496,7 +640,7 @@ describe("acp backend", function()
     end)
     assert.are.equal("model2", res.configOptions[2].currentValue)
     wait(function()
-      return vim.fn.filereadable(agent.defaults_file) == 1
+      return vim.fn.filereadable(agent.defaults_file(root)) == 1
     end, "the default model to be saved")
 
     local next_sid = new_session()

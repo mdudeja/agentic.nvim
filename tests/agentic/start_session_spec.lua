@@ -19,7 +19,13 @@ describe("start_session", function()
     calls, listed, load_fails = {}, {}, false
     package.loaded["agentic.rpc.api"] = {
       list_sessions = function(_, cb)
-        cb({ sessions = listed })
+        -- Recorded by agentic unless a test says otherwise.
+        cb({
+          sessions = vim.tbl_map(function(s)
+            s.sources = s.sources or { "record" }
+            return s
+          end, listed),
+        })
       end,
       load_session = function(id, cb)
         calls[#calls + 1] = "load " .. id
@@ -70,6 +76,16 @@ describe("start_session", function()
     listed = { { id = "empty", name = "empty", updatedAt = 300, lastPromptAt = vim.NIL } }
     main:start_session()
     assert.are.same({ "new" }, calls)
+  end)
+
+  it("doesn't continue sessions only the agent knows (e.g. started in its CLI)", function()
+    local main = setup()
+    listed = {
+      { id = "terminal", name = "terminal", updatedAt = 300, sources = { "agent" } },
+      { id = "ours", name = "ours", updatedAt = 100, sources = { "agent", "record" } },
+    }
+    main:start_session()
+    assert.are.same({ "load ours" }, calls)
   end)
 
   it("creates a session when there is nothing to continue", function()

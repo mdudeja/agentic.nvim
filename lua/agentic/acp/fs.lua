@@ -104,6 +104,28 @@ function M.write_file(path, data, cb)
   end)
 end
 
+--- Writes `data` to a temporary file next to `path`, then renames it over
+--- `path`, so a reader never sees a half-written file.
+---@param path string
+---@param data string
+---@param cb fun(err: string?)
+function M.write_file_atomic(path, data, cb)
+  local tmp = string.format("%s.%d.tmp", path, vim.uv.hrtime())
+  M.write_file(tmp, data, function(err)
+    if err then
+      return cb(err)
+    end
+    vim.uv.fs_rename(tmp, path, function(rename_err)
+      vim.schedule(function()
+        if rename_err then
+          pcall(vim.uv.fs_unlink, tmp)
+        end
+        cb(rename_err)
+      end)
+    end)
+  end)
+end
+
 --- Lines `line` (1-based) .. `line + limit - 1` of `text`.
 ---@param text string
 ---@param line integer?

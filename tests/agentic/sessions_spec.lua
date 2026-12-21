@@ -4,10 +4,22 @@ describe("sessions", function()
   local sessions
   local state
 
+  local ops
+
   before_each(function()
     for _, mod in ipairs({ "agentic.ui.sessions", "agentic.state", "agentic.config", "agentic.util" }) do
       package.loaded[mod] = nil
     end
+    -- What the active agent can do with its sessions (see `api.session_ops`).
+    ops = { rename = "agent", delete = "agent" }
+    package.loaded["agentic.rpc.api"] = {
+      session_ops = function(provider)
+        if provider ~= "echo" then
+          return { rename = "local", delete_reason = "switch to Codex first" }
+        end
+        return ops
+      end,
+    }
     require("agentic.config").setup({})
     require("agentic.state").setup()
     state = require("agentic.state").get()
@@ -60,7 +72,7 @@ describe("sessions", function()
   end)
 
   it("picks load, then resume, and refuses when neither applies", function()
-    local s = { id = "x", status = "suspended", current = false }
+    local s = { id = "x", provider = "echo", status = "suspended", current = false }
     state.agent_capabilities = { loadSession = true }
     assert.are.equal("load", sessions.switch_method(s))
     state.agent_capabilities = { sessionCapabilities = { resume = {} } }
@@ -77,10 +89,26 @@ describe("sessions", function()
 
   it("lists unsupported actions separately in the details", function()
     state.agent_capabilities = { loadSession = true, sessionCapabilities = {} }
-    local text = sessions.details({ id = "x", name = "N", current = false })
+    ops = { rename = "local", delete_reason = "the agent can't delete sessions" }
+    local text = sessions.details({ id = "x", name = "N", provider = "echo", current = false })
     assert.is_truthy(text:find("`<CR>` switch to session %(loads its history%)"))
+    assert.is_truthy(text:find("`<a%-r>` rename %(in agentic only"))
     assert.is_truthy(text:find("## Not available"))
-    assert.is_truthy(text:find("~~rename~~: the agent can't rename sessions"))
     assert.is_truthy(text:find("~~delete~~: the agent can't delete sessions"))
+  end)
+
+  it("offers another agent's session by switching to that agent", function()
+    state.agent_capabilities = { loadSession = true }
+    local s = { id = "y", name = "Theirs", provider = "codex", current = false }
+    assert.are.equal("load", sessions.switch_method(s))
+    local text = sessions.details(s)
+    assert.is_truthy(text:find("**agent:** Codex", 1, true))
+    assert.is_truthy(text:find("switch to session (switches to Codex)", 1, true))
+    assert.is_truthy(text:find("~~delete~~: switch to Codex first", 1, true))
+  end)
+
+  it("reads ACP times as UTC", function()
+    local t = sessions.parse_utc("2026-01-02T03:04:05Z")
+    assert.are.equal("2026-01-02 03:04:05", os.date("!%Y-%m-%d %H:%M:%S", t))
   end)
 end)

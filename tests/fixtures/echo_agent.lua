@@ -5,6 +5,8 @@
 -- live in memory: `session/list` lists them and `session/load` replays them.
 --
 -- ECHO_STUB_DELAY_MS scales every pause (default 30 ms per streamed word).
+-- ECHO_SEED_SESSIONS="id=title,id2=title2" starts with those sessions (in the
+-- agent's cwd), as if made earlier.
 
 local uv = vim.uv
 local E = vim.empty_dict
@@ -679,6 +681,15 @@ local function open(params, id)
     session.cwd = params.cwd
   end
   return session
+end
+
+for pair in (os.getenv("ECHO_SEED_SESSIONS") or ""):gmatch("[^,]+") do
+  local id, title = pair:match("^([^=]+)=(.*)$")
+  if id then
+    local session = open({}, id)
+    session.title = title
+    session.history = { { sessionUpdate = "agent_message_chunk", content = { type = "text", text = "seeded" } } }
+  end
 end
 
 local HANDLERS = {}

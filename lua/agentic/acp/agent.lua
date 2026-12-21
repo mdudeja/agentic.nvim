@@ -164,12 +164,19 @@ local function find_option(session_id, id_or_category)
 end
 
 --- Where the model last picked for each provider is kept (applied to new
---- sessions).
-M.defaults_file = vim.fs.joinpath(vim.fn.stdpath("state"), "agentic", "defaults.json")
+--- sessions): the workspace's `.agentic/defaults.json`.
+---@param root string
+---@return string
+function M.defaults_file(root)
+  return vim.fs.joinpath(require("agentic.acp.records").dir(root), "defaults.json")
+end
 
 ---@return table<string, string>
 local function read_defaults()
-  local ok, lines = pcall(vim.fn.readfile, M.defaults_file)
+  if not S.root then
+    return {}
+  end
+  local ok, lines = pcall(vim.fn.readfile, M.defaults_file(S.root))
   if not ok then
     return {}
   end
@@ -184,8 +191,11 @@ local function remember_model(provider, model)
   if data[provider] == model then
     return
   end
+  if not S.root then
+    return
+  end
   data[provider] = model
-  require("agentic.acp.fs").write_file(M.defaults_file, vim.json.encode(data), function() end)
+  require("agentic.acp.records").write(S.root, "defaults.json", vim.json.encode(data), function() end)
 end
 
 ---@param session_id string
@@ -361,6 +371,8 @@ end
 ---@param root string
 ---@param cb fun(result: table?, err: Agentic.acp.Error?) result: the `initialize` result
 function M.start(provider, root, cb)
+  -- Agents compare paths as given: no trailing slash.
+  root = vim.fs.normalize(root)
   if M.is_running() and S.provider == provider and S.root == root then
     return cb(S.init)
   end

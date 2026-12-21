@@ -61,9 +61,12 @@ function M.setup()
     end)
   end, { nargs = "?", desc = "Agentic: New session" })
 
-  vim.api.nvim_create_user_command("AgenticSessions", function()
-    require("agentic.ui.sessions").open()
-  end, { desc = "Agentic: Sessions (switch, rename, delete)" })
+  vim.api.nvim_create_user_command("AgenticSessions", function(opts)
+    require("agentic.ui.sessions").open({ ask_agents = opts.bang })
+  end, {
+    bang = true,
+    desc = "Agentic: Sessions (switch, rename, delete; <C-a> all agents; ! asks every agent)",
+  })
 
   vim.api.nvim_create_user_command("AgenticRenameSession", function(opts)
     local state = util.getState()

@@ -82,10 +82,13 @@ function M.list(cb)
   end)
 end
 
---- Switches to `id`, then resets the transcript and continues that provider's
---- last session (or starts a new one; see `resume_last_session`).
+--- Switches to `id`, then resets the transcript and opens `opts.session`, or
+--- continues that provider's last session (or starts a new one; see
+--- `resume_last_session`).
 ---@param id string
-function M.switch(id)
+---@param opts? { session: Agentic.session? }
+function M.switch(id, opts)
+  opts = opts or {}
   local state = util.getState()
   if not config.options.providers[id] then
     util.notify("Unknown provider: " .. id, vim.log.levels.ERROR)
@@ -126,6 +129,14 @@ function M.switch(id)
     require("agentic.ui.settings").mirror()
     main:reset_transcript(string.format("%s %s", info.icon, info.name))
     util.notify("Switched to " .. info.name)
+    if opts.session then
+      require("agentic.ui.sessions").open_session(opts.session, function(ok)
+        if not ok then
+          main:start_session()
+        end
+      end)
+      return
+    end
     main:start_session()
   end)
 end

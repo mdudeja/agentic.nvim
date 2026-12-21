@@ -143,20 +143,45 @@ Rebind or disable (`false`) any of these via `composer_keys`. Globally:
 ### Sessions
 
 `:AgenticSessions`, `<leader>as`, `<M-s>` in the composer, or clicking the
-session name in lualine opens a picker of the agent's sessions for the
-workspace (ACP `session/list`), current first, with a details pane listing what
-you can do.
+session name in lualine opens a picker of the workspace's sessions, current
+first, with a details pane listing what you can do. It starts with the active
+agent's sessions; `<C-a>` toggles to every agent's.
+
+- The active agent's sessions come from the agent itself (ACP `session/list`),
+  so sessions started outside Neovim show up too.
+- Other agents' sessions come from agentic's record of the sessions it started
+  or opened (the workspace's `.agentic/sessions.json`), so
+  the picker opens instantly. `:AgenticSessions!` also asks every installed
+  agent for its own list (it starts each CLI briefly; for Gemini it runs
+  `gemini --list-sessions`, which may summarise the previous session with a
+  small model call).
+- Everything agentic stores lives in the workspace's `.agentic/` directory:
+  the session record and, in `defaults.json`, the model last picked for each
+  agent. When agentic creates `.agentic/`, it adds a `.gitignore` of `*` inside it.
 
 | Key | Action |
 |-----|--------|
-| `<CR>` | switch to the session (loads its history into the transcript, or resumes it) |
+| `<CR>` | switch to the session (loads its history into the transcript, or resumes it); another agent's session switches to that agent first |
 | `<a-n>` | new session |
 | `<a-r>` | rename |
 | `<a-d>` | delete (asks first) |
+| `<C-a>` | toggle all agents / the active agent |
 
-Only operations the agent supports are offered (from the capabilities it
-reports on `initialize`); the rest are listed as unavailable with the reason.
-Without snacks, `vim.ui.select` picks the session and then the action.
+How rename and delete work depends on the agent:
+
+| Agent | Rename | Delete |
+|-------|--------|--------|
+| Claude, Codex | the agent (`session/set_title`) | the agent (`session/delete`) |
+| OpenCode | in agentic only | the agent |
+| Copilot | in agentic only | with Copilot's own `/session delete` command |
+| Gemini | in agentic only | `gemini --delete-session <id>` |
+
+"In agentic only" means the name shows in agentic (picker and statusline) but
+not in the agent's own CLI. Another agent's session can be renamed that way;
+switch to its agent to delete it. Until an agent names a session, its first
+prompt is the name. On startup (`resume_last_session`), only a session agentic
+started or opened is continued; sessions only the agent knows are left to the
+picker. Without snacks, `vim.ui.select` picks the session and then the action.
 
 ### Reviewing changes and rolling back
 
@@ -210,7 +235,7 @@ did after the turn instead.
 | `:AgenticCancel` | Cancel the running turn (the agent stops; pending permission prompts are rejected) |
 | `:AgenticCommands` | Pick an agent slash command (inserted as `/name ` at the start of the prompt) |
 | `:AgenticNewSession [name]` | New session |
-| `:AgenticSessions` | Sessions view (switch, rename, delete) |
+| `:AgenticSessions[!]` | Sessions view (switch, rename, delete); `!` also asks every installed agent |
 | `:AgenticRenameSession [name]` | Rename active session |
 | `:AgenticDeleteSession` | Delete active session |
 | `:AgenticModel` / `:AgenticMode [next]` | Pick model / pick (or cycle) mode |

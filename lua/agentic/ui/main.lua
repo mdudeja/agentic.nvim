@@ -163,11 +163,12 @@ function M:_ensure_server()
   end)
 end
 
---- Continues the most recent session the agent can load or resume (when
---- `resume_last_session` is on), otherwise creates a new one. Falls back to a
---- new session if continuing fails. Sessions that never had a prompt are
---- skipped: there is nothing to continue, and some agents (Codex) cannot load
---- them at all.
+--- Continues the most recent session agentic started or opened that the
+--- agent can load or resume (when `resume_last_session` is on), otherwise
+--- creates a new one. Falls back to a new session if continuing fails.
+--- Sessions that never had a prompt are skipped: there is nothing to continue,
+--- and some agents (Codex) cannot load them at all. Sessions only the agent
+--- knows (e.g. started in its own CLI) are left to the sessions picker.
 function M:start_session()
   local function new_session()
     api.new_session(nil, function(result, err)
@@ -187,7 +188,7 @@ function M:start_session()
   local sessions = require("agentic.ui.sessions")
   sessions.fetch(function(list)
     local last = vim.iter(list or {}):find(function(s) ---@param s Agentic.session
-      return not s.archived and s.prompted and sessions.switch_method(s) ~= nil
+      return s.recorded and not s.archived and s.prompted and sessions.switch_method(s) ~= nil
     end)
     if not last then
       return new_session()
@@ -259,7 +260,8 @@ function M:_bind_handlers()
       -- Shown in the transcript header next to the session.
       state.update("quota", require("agentic.ui.render").usage_text(update))
     elseif kind == "session_info_update" and update.title then
-      state.update("session_name", update.title)
+      -- A name the user gave the session wins over the agent's.
+      state.update("session_name", api.display_title(data.sessionId, update.title))
     end
 
     if state.main_buffer and vim.api.nvim_buf_is_valid(state.main_buffer) then
