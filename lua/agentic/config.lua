@@ -35,6 +35,7 @@
 ---@field win Agentic.config.win?
 ---@field views table<string, Agentic.config.win>?
 ---@field auto_context boolean?
+---@field markdown boolean? -- highlight the transcript as markdown (and let render-markdown.nvim render it)
 ---@field resume_last_session boolean?
 ---@field composer_keys table<string, string|string[]|false>?
 ---@field keys table<string, { action: string|fun(self: Agentic.ui.main), desc: string, mode: string|string[] }>?
@@ -107,6 +108,11 @@ local defaults = {
       },
     },
   },
+
+  -- Show the transcript as markdown: tree-sitter highlighting, plus
+  -- render-markdown.nvim when it's set up for the `agentic` filetype (see
+  -- `agentic.deps`).
+  markdown = true,
 
   -- Attach the file you were last editing (or the selection you opened the UI
   -- with) to every prompt, shown as a "(current)" chip. `<C-x>` in the

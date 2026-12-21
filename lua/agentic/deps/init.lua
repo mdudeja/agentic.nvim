@@ -41,6 +41,18 @@ return {
     end,
   },
   {
+    -- Renders the transcript's markdown (`markdown = true`, the default).
+    "MeanderingProgrammer/render-markdown.nvim",
+    optional = true,
+    ft = { "agentic" },
+    opts = function(_, opts)
+      opts.file_types = opts.file_types or { "markdown" }
+      if not vim.tbl_contains(opts.file_types, "agentic") then
+        table.insert(opts.file_types, "agentic")
+      end
+    end,
+  },
+  {
     -- Transcript + composer as a right-hand sidebar.
     "folke/edgy.nvim",
     optional = true,

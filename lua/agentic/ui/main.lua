@@ -54,6 +54,7 @@ function M.new(opts)
   vim.bo[bufnr].modifiable = true
   vim.bo[bufnr].filetype = self.opts.ft or "agentic"
   pcall(vim.api.nvim_buf_set_name, bufnr, "agentic://main")
+  require("agentic.ui.markdown").attach(bufnr)
 
   if not self:valid("main") then
     local win_opts = self:compute_win_opts(self.opts)

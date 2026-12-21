@@ -123,6 +123,13 @@ with the selection attached, ready for your question.
 | `?` | n | show all composer keys (which-key, or a small float) |
 | `q` | n | close the UI |
 
+The transcript is shown as markdown: headings, emphasis, code, links, lists,
+tables and fenced code blocks are highlighted with Neovim's tree-sitter (code
+blocks in any language you have a parser for). With
+[render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim)
+installed and `import = "agentic.deps"`, it's rendered too, and re-rendered as
+the agent streams. Set `markdown = false` to show plain text.
+
 In the transcript, `gf` or `<CR>` opens the file under the cursor (e.g. a
 `󰈙 path` line the agent sent) in your editor window, and `gx` opens web links.
 The transcript and composer windows are `winfixbuf`, so other buffers can't
@@ -280,6 +287,7 @@ lua/agentic/
     main.lua          transcript buffer + agent event wiring
     chat.lua          composer/input buffer
     render.lua        session-update → transcript rendering
+    markdown.lua      transcript as markdown (tree-sitter, render-markdown.nvim)
     question.lua      questions (permissions, forms, sign-in choice)
     terminal.lua      agent shells for terminal requests
     diff.lua          tool-call diff review
@@ -299,6 +307,8 @@ lua/agentic/
   (`agentic_input`) to `{ "agentic", "buffer" }`. In the composer the menu
   auto-opens only while typing an `@` mention or a leading `/` command, even if
   you keep `auto_show = false` elsewhere; ordinary words don't pop it up.
+- **render-markdown.nvim**: adds the `agentic` filetype to its `file_types`
+  (and lazy-loads on it), so the transcript is rendered as markdown.
 - **edgy.nvim**: docks the transcript and composer in the right edgebar.
 - **lualine.nvim**: enables the `agentic` extension. It draws the statusline
   (title · provider · model · mode · contexts · status · session) and a header
@@ -311,6 +321,8 @@ appears; clicking it cancels the turn.
 Not using `import`? Configure them yourself:
 
 ```lua
+-- render-markdown.nvim
+file_types = { "markdown", "agentic" }
 -- blink.cmp
 sources = {
   providers = { agentic = { name = "Agentic", module = "agentic.cmp.blink" } },
@@ -375,6 +387,7 @@ require("agentic").setup({
     main = { split = "right", padding = 1, size = { width = 0.33 } },
     chat = { anchor = "main", split = "below", padding = 1, size = { height = 0.2 } },
   },
+  markdown = true, -- show the transcript as markdown (render-markdown.nvim too)
   auto_context = true, -- attach the current file / opening selection
   resume_last_session = true, -- continue the last session on startup / provider switch
   composer_keys = {
