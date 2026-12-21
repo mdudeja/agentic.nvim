@@ -33,10 +33,15 @@ local function hub_state()
   return ok and mcphub.get_state and mcphub.get_state() or nil
 end
 
+--- The port of the hub mcphub is connected to: a workspace hub's own port in a project
+--- with its own mcphub config, else the global hub's.
 ---@return integer
 function M.port()
   local st = hub_state()
-  local port = st and st.config and st.config.port
+  local port = st and st.current_hub and st.current_hub.port
+  if type(port) ~= "number" then
+    port = st and st.config and st.config.port
+  end
   return type(port) == "number" and port or options().port or 37373
 end
 

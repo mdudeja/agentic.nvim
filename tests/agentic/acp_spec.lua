@@ -456,6 +456,42 @@ describe("acp backend", function()
       server:close()
     end)
 
+    describe("with mcphub's state", function()
+      --- Stands in for mcphub.nvim, reporting `hub` as its state.
+      ---@param hub table
+      local function stub_mcphub(hub)
+        package.loaded["mcphub"] = {
+          get_state = function()
+            return vim.tbl_extend("force", { setup_state = "completed" }, hub)
+          end,
+        }
+      end
+
+      after_each(function()
+        package.loaded["mcphub"] = nil
+      end)
+
+      it("uses the workspace hub's port over the global one", function()
+        local port, server = listen()
+        stub_mcphub({ current_hub = { port = port }, config = { port = 1 } })
+        start({ mcphub = { enabled = true, port = 2, wait_ms = 0 } })
+        new_session()
+        ask("/mcp")()
+        assert.are.equal(("MCP: mcphub http http://localhost:%d/mcp"):format(port), said())
+        server:close()
+      end)
+
+      it("falls back to the configured hub port without a current hub", function()
+        local port, server = listen()
+        stub_mcphub({ current_hub = { port = nil }, config = { port = port } })
+        start({ mcphub = { enabled = true, port = 2, wait_ms = 0 } })
+        new_session()
+        ask("/mcp")()
+        assert.are.equal(("MCP: mcphub http http://localhost:%d/mcp"):format(port), said())
+        server:close()
+      end)
+    end)
+
     it("starts sessions without MCP when mcp-hub isn't answering", function()
       local port, server = listen()
       server:close() -- a port nothing listens on

@@ -472,6 +472,12 @@ each session it starts or opens, for every agent.
 - A session waits up to `mcphub.wait_ms` (5 s) for an mcp-hub that is still
   starting. If mcp-hub isn't answering, the session starts without MCP servers
   and the log says so once.
+- In a project with its own mcphub config (`.mcphub/servers.json`, see
+  mcphub's workspaces), mcphub runs a separate hub for it on its own port, and
+  new sessions get that hub's endpoint. A session keeps the endpoint it started
+  with: after `:cd` into another project, only new sessions use the new hub.
+  mcphub stops a hub `shutdown_delay` (5 min) after Neovim leaves it, even if a
+  session still uses it.
 - `mcphub = false` turns this off. `mcphub.opts` is merged over what agentic
   passes to mcphub's `setup()`. Manage the servers themselves with `:MCPHub`.
 
