@@ -5,6 +5,7 @@
 local M = {}
 
 local agent = require("agentic.acp.agent")
+local async = require("agentic.acp.async")
 local events = require("agentic.acp.events")
 local records = require("agentic.acp.records")
 local state = require("agentic.state")
@@ -32,13 +33,6 @@ local function reply(cb, result, err)
   if cb then
     cb(result, err)
   end
-end
-
---- A call the UI still makes but that isn't available yet.
----@param what string
----@param cb fun(result: table?, err: table?)?
-local function unavailable(what, cb)
-  reply(cb, nil, { message = what .. " isn't available yet" })
 end
 
 ---@param res table
@@ -291,14 +285,54 @@ function M.ask(prompt, contexts, cb)
   if not name or name == "" then
     update("session_name", M.display_title(session_id, title))
   end
-  require("agentic.acp.content").prompt(prompt, contexts or {}, function(blocks)
-    agent.prompt(session_id, blocks, function(res, err)
-      update("streaming", false)
-      if err then
-        return reply(cb, nil, err)
-      end
-      reply(cb, { success = true, stopReason = res.stopReason })
+  local provider = active_provider()
+  -- The checkpoint is taken before anything is sent, so it holds the tree as
+  -- it was before the turn.
+  M._checkpoint_turn(session_id, prompt, function()
+    require("agentic.acp.content").prompt(prompt, contexts or {}, function(blocks)
+      agent.prompt(session_id, blocks, function(res, err)
+        update("streaming", false)
+        if err then
+          return reply(cb, nil, err)
+        end
+        require("agentic.stats").on_turn(root(), provider, res, session_id)
+        reply(cb, { success = true, stopReason = res.stopReason })
+      end)
     end)
+  end)
+end
+
+local turns_since_prune = 0
+
+--- Snapshots the working tree before a turn (when checkpoints are on and the
+--- workspace is a git repository), then calls `cb`, also when it failed.
+---@param session_id string
+---@param prompt string
+---@param cb fun()
+function M._checkpoint_turn(session_id, prompt, cb)
+  local checkpoints = require("agentic.acp.checkpoints")
+  if not checkpoints.options().enabled then
+    return cb()
+  end
+  local here = root()
+  async.run(function()
+    if not checkpoints.toplevel(here) then
+      return cb()
+    end
+    local ok, err = pcall(function()
+      local sha = checkpoints.snapshot(here, { session_id = session_id, kind = "turn", prompt = prompt })
+      require("agentic.ui.log").debug("Saved checkpoint " .. sha:sub(1, 8))
+      turns_since_prune = turns_since_prune + 1
+      if turns_since_prune >= checkpoints.options().prune_every then
+        turns_since_prune = 0
+        checkpoints.prune(here)
+      end
+    end)
+    if not ok then
+      -- git failed: the turn goes ahead without a checkpoint.
+      require("agentic.ui.log").warn("Could not save a checkpoint: " .. checkpoints.message(err))
+    end
+    cb()
   end)
 end
 
@@ -463,39 +497,75 @@ function M.set_config_option(option_id, value, session_id, cb)
   end)
 end
 
----@param days number?
+--- Runs `fn` (which uses the git checkpoint functions) in a coroutine and
+--- replies with what it returns, or with its error.
 ---@param cb? fun(result: table?, err: table?)
-function M.stats(days, cb) ---@diagnostic disable-line: unused-local
-  unavailable("Stats", cb)
+---@param fn fun(checkpoints: Agentic.acp.checkpoints, root: string): table
+local function with_checkpoints(cb, fn)
+  local checkpoints = require("agentic.acp.checkpoints")
+  local here = root()
+  async.run(function()
+    local ok, result = pcall(fn, checkpoints, here)
+    if ok then
+      reply(cb, vim.tbl_extend("keep", result, { success = true }))
+    else
+      reply(cb, nil, { message = checkpoints.message(result) })
+    end
+  end)
 end
 
---- Turn checkpoints, newest first. `result.enabled` is false until
---- checkpoints are ported.
+--- Turn checkpoints, newest first. `enabled` is false when checkpoints are
+--- off or the workspace isn't a git repository (`reason` says which).
 ---@param session_id string?
 ---@param limit integer?
 ---@param cb? fun(result: table?, err: table?)
-function M.list_checkpoints(session_id, limit, cb) ---@diagnostic disable-line: unused-local
-  reply(cb, { success = true, enabled = false, checkpoints = {} })
+function M.list_checkpoints(session_id, limit, cb)
+  with_checkpoints(cb, function(checkpoints, here)
+    if not checkpoints.options().enabled then
+      return { enabled = false, reason = "Checkpoints are off (`checkpoints.enabled`)", checkpoints = {} }
+    end
+    local top = checkpoints.toplevel(here)
+    if not top then
+      return { enabled = false, reason = "Checkpoints need a git repository", checkpoints = {} }
+    end
+    local list = checkpoints.list(here, { session_id = session_id, limit = limit })
+    return { enabled = true, root = top, checkpoints = list }
+  end)
 end
 
+--- The files that differ between checkpoint `sha` and the working tree.
 ---@param sha string
 ---@param cb? fun(result: table?, err: table?)
-function M.checkpoint_changes(sha, cb) ---@diagnostic disable-line: unused-local
-  unavailable("Checkpoints", cb)
+function M.checkpoint_changes(sha, cb)
+  with_checkpoints(cb, function(checkpoints, here)
+    local files = checkpoints.changes(here, sha)
+    return { root = checkpoints.toplevel(here), files = files }
+  end)
 end
 
+--- A file as it was at checkpoint `sha` (`content` nil when it didn't exist).
 ---@param sha string
 ---@param path string relative to the repository root
 ---@param cb? fun(result: table?, err: table?)
-function M.checkpoint_file(sha, path, cb) ---@diagnostic disable-line: unused-local
-  unavailable("Checkpoints", cb)
+function M.checkpoint_file(sha, path, cb)
+  with_checkpoints(cb, function(checkpoints, here)
+    return checkpoints.file_at(here, sha, path)
+  end)
 end
 
+--- Restores the working tree (or `paths`) to checkpoint `sha`, after
+--- recording a backup checkpoint. Refused while a turn runs.
 ---@param sha string
 ---@param paths string[]?
 ---@param cb? fun(result: table?, err: table?)
-function M.restore_checkpoint(sha, paths, cb) ---@diagnostic disable-line: unused-local
-  unavailable("Checkpoints", cb)
+function M.restore_checkpoint(sha, paths, cb)
+  if state.get().streaming then
+    return reply(cb, nil, { message = "A turn is in progress; cancel it before restoring" })
+  end
+  local session_id = state.get().session_id
+  with_checkpoints(cb, function(checkpoints, here)
+    return checkpoints.restore(here, sha, { paths = paths, session_id = session_id })
+  end)
 end
 
 --- Cancels the session's running turn; the pending `ask` then completes.

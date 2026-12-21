@@ -22,6 +22,8 @@ questions, file reads and writes, terminals).
   (`opencode acp`). Set `providers.<name>.cmd` to start one differently.
 - [snacks.nvim](https://github.com/folke/snacks.nvim) for pickers/prompts
   (falls back to `vim.ui.select`/`vim.ui.input` if absent).
+- Optional: [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim) for MCP
+  servers (see [MCP](#mcp)), built with [bun](https://bun.sh).
 
 ## Install
 
@@ -156,8 +158,8 @@ agent's sessions; `<C-a>` toggles to every agent's.
   `gemini --list-sessions`, which may summarise the previous session with a
   small model call).
 - Everything agentic stores lives in the workspace's `.agentic/` directory:
-  the session record and, in `defaults.json`, the model last picked for each
-  agent. When agentic creates `.agentic/`, it adds a `.gitignore` of `*` inside it.
+  the session record, the model last picked for each agent
+  (`defaults.json`), and the token log (`tokens.jsonl`). When agentic creates `.agentic/`, it adds a `.gitignore` of `*` inside it.
 
 | Key | Action |
 |-----|--------|
@@ -185,12 +187,12 @@ picker. Without snacks, `vim.ui.select` picks the session and then the action.
 
 ### Reviewing changes and rolling back
 
-> Checkpoints are being moved into the plugin and are unavailable until then;
-> the commands below report that.
-
-Before each of your turns, a checkpoint snapshots the whole working tree into
-git: tracked files, plus untracked files that aren't ignored. It doesn't
-touch your index, stash or branches. Two things build on these checkpoints:
+Before each of your turns, in a git repository, a checkpoint snapshots the
+whole working tree into git: tracked files, plus untracked files that aren't
+ignored. It's a commit in the reflog of `refs/agentic/checkpoints`, so it
+doesn't touch your index, stash or branches, and the prompt is sent once it's
+taken. The newest 200 are kept (`checkpoints.keep`); `checkpoints = false`
+turns them off. Two things build on these checkpoints:
 
 - **Review.** When a turn changes files, the transcript ends the turn with
   `N files changed (+a/-r) — <CR> to review`. That covers every change made
@@ -240,7 +242,7 @@ did after the turn instead.
 | `:AgenticDeleteSession` | Delete active session |
 | `:AgenticModel` / `:AgenticMode [next]` | Pick model / pick (or cycle) mode |
 | `:AgenticSettings [id]` | Pick any setting the agent exposes, then its value (each with the agent's description); with an id (completed), go straight to that setting |
-| `:AgenticStats [days]` | Usage stats (not available yet) |
+| `:AgenticStats [provider] [days]` | Usage stats: each agent's own stats command where it has one (`opencode stats`, `ccusage` for Claude when installed), the `/usage`-style command to send otherwise, and the tokens logged in this workspace (`.agentic/tokens.jsonl`) per agent and model |
 | `:AgenticContexts` / `:AgenticClearContexts` | Inspect/clear staged context |
 | `:AgenticReview [sha]` | Review the changes since the latest turn checkpoint, or since the checkpoint `sha` |
 | `:AgenticCheckpoints` / `:AgenticRollback [sha]` | Checkpoint picker: `<CR>` rolls back, `<C-r>` reviews / roll back to `sha` directly |
@@ -369,6 +371,22 @@ Without lualine (or without the extension), agentic falls back to its own
 winbar: a title, `<icon> Provider model (mode)`, a status dot, and the session,
 plus a clickable `󰓛 stop` button while a turn runs.
 
+## MCP
+
+MCP servers come from [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim).
+Its mcp-hub serves every server in `~/.config/mcphub/servers.json` at one
+endpoint, `http://localhost:37373/mcp`, and agentic passes that endpoint to
+each session it starts or opens, for every agent.
+
+- `import = "agentic.deps"` installs mcphub.nvim and builds mcp-hub into its
+  `bundled/` directory with bun. agentic's `setup()` then starts it, unless
+  your own spec already set mcphub up.
+- A session waits up to `mcphub.wait_ms` (5 s) for an mcp-hub that is still
+  starting. If mcp-hub isn't answering, the session starts without MCP servers
+  and the log says so once.
+- `mcphub = false` turns this off. `mcphub.opts` is merged over what agentic
+  passes to mcphub's `setup()`. Manage the servers themselves with `:MCPHub`.
+
 ## NES (Next Edit Suggestions)
 
 agentic.nvim doesn't do NES. Copilot NES works independently through
@@ -415,6 +433,21 @@ require("agentic").setup({
   markdown = true, -- show the transcript as markdown (render-markdown.nvim too)
   auto_context = true, -- attach the current file / opening selection
   resume_last_session = true, -- continue the last session on startup / provider switch
+  mcphub = { -- or false
+    port = 37373, -- mcp-hub's port; sessions get http://localhost:<port>/mcp
+    wait_ms = 5000, -- how long a new session waits for a starting mcp-hub
+    opts = {}, -- merged over what agentic passes to mcphub's setup()
+  },
+  checkpoints = { -- or false
+    keep = 200, -- newest kept, pruned every `prune_every` turns
+    prune_every = 20,
+    exclude = { ":(exclude,glob)**/.agentic/**" }, -- pathspecs never snapshotted
+  },
+  stats = {
+    days = 7, -- default period for :AgenticStats
+    token_log = true, -- log each turn's tokens to .agentic/tokens.jsonl
+    providers = {}, -- per agent: { cmd = { ... } } (`$DAYS`, `$SINCE`), { interactive = "/usage" }, or false
+  },
   composer_keys = {
     submit = { "<CR>", "<C-s>" },
     cycle_mode = "<S-Tab>",

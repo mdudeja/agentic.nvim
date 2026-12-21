@@ -47,7 +47,9 @@ describe("acp backend", function()
     root = vim.fn.tempname()
     vim.fn.mkdir(root, "p")
     root = vim.fs.normalize(assert(vim.uv.fs_realpath(root)))
-    require("agentic.config").setup(vim.tbl_deep_extend("force", { root = root, provider = "echo" }, opts or {}))
+    require("agentic.config").setup(
+      vim.tbl_deep_extend("force", { root = root, provider = "echo", mcphub = { enabled = false } }, opts or {})
+    )
     require("agentic.state").setup()
     state = require("agentic.state").get()
     events = require("agentic.acp.events")
@@ -124,6 +126,214 @@ describe("acp backend", function()
         end
       end
     end, "available commands")
+  end)
+
+  describe("checkpoints", function()
+    local function git(...)
+      local out = vim.fn.system(vim.list_extend({ "git", "-C", root }, { ... }))
+      assert(vim.v.shell_error == 0, out)
+      return out
+    end
+
+    local function make_repo()
+      git("init", "-q")
+      git("config", "user.email", "test@example.com")
+      git("config", "user.name", "test")
+      vim.fn.writefile({ "one" }, root .. "/a.txt")
+      git("add", "a.txt")
+      git("commit", "-q", "-m", "init")
+    end
+
+    it("snapshots before each turn; lists, diffs, shows and restores (undoably)", function()
+      start()
+      make_repo()
+      local sid = new_session()
+      vim.fn.writefile({ "staged" }, root .. "/staged.txt")
+      git("add", "staged.txt")
+      local index_before = git("diff", "--cached", "--name-only")
+
+      ask("/touch new.txt hi")()
+      assert.are.equal(index_before, git("diff", "--cached", "--name-only"), "the user's index is untouched")
+      vim.fn.writefile({ "two" }, root .. "/a.txt")
+
+      local res = call(function(cb)
+        api.list_checkpoints(sid, nil, cb)
+      end)
+      assert.is_true(res.enabled)
+      assert.are.equal(root, res.root)
+      assert.are.equal(1, #res.checkpoints)
+      local c = res.checkpoints[1]
+      assert.are.same({ "turn", "/touch new.txt hi", sid }, { c.kind, c.prompt, c.sessionId })
+      assert.is_truthy(c.createdAt:match("^%d+%-%d+%-%d+T"))
+
+      res = call(function(cb)
+        api.checkpoint_changes(c.sha, cb)
+      end)
+      local status = {}
+      for _, f in ipairs(res.files) do
+        status[f.path] = f.status
+      end
+      assert.are.same({ ["a.txt"] = "modified", ["new.txt"] = "added" }, status)
+
+      res = call(function(cb)
+        api.checkpoint_file(c.sha, "a.txt", cb)
+      end)
+      assert.are.equal("one\n", res.content)
+      res = call(function(cb)
+        api.checkpoint_file(c.sha, "new.txt", cb)
+      end)
+      assert.is_nil(res.content)
+
+      res = call(function(cb)
+        api.restore_checkpoint(c.sha, nil, cb)
+      end)
+      assert.are.same({ { "a.txt" }, { "new.txt" } }, { res.restored, res.deleted })
+      assert.are.same({ "one" }, vim.fn.readfile(root .. "/a.txt"))
+      assert.are.equal(0, vim.fn.filereadable(root .. "/new.txt"))
+
+      -- The backup undoes the rollback.
+      local backup = res.backup
+      res = call(function(cb)
+        api.list_checkpoints(nil, nil, cb)
+      end)
+      assert.are.same({ "restore", backup }, { res.checkpoints[1].kind, res.checkpoints[1].sha })
+      call(function(cb)
+        api.restore_checkpoint(backup, nil, cb)
+      end)
+      assert.are.same({ "two" }, vim.fn.readfile(root .. "/a.txt"))
+      assert.are.same({ "hi" }, vim.fn.readfile(root .. "/new.txt"))
+    end)
+
+    it("restores only the given paths", function()
+      start()
+      make_repo()
+      new_session()
+      ask("/touch new.txt hi")()
+      vim.fn.writefile({ "two" }, root .. "/a.txt")
+      local list = call(function(cb)
+        api.list_checkpoints(nil, nil, cb)
+      end).checkpoints
+      local res = call(function(cb)
+        api.restore_checkpoint(list[1].sha, { "a.txt" }, cb)
+      end)
+      assert.are.same({ { "a.txt" }, {} }, { res.restored, res.deleted })
+      assert.are.equal(1, vim.fn.filereadable(root .. "/new.txt"))
+    end)
+
+    it("refuses an unknown sha", function()
+      start()
+      make_repo()
+      new_session()
+      local _, err = call(function(cb)
+        api.checkpoint_changes("deadbeef", cb)
+      end)
+      assert.is_truthy(assert(err).message:match("Not a checkpoint"))
+    end)
+
+    it("is unavailable outside a git repository, and the turn still runs", function()
+      start()
+      new_session()
+      local res, err = ask("hello")()
+      assert.is_nil(err)
+      assert.are.equal("end_turn", res.stopReason)
+      res = call(function(cb)
+        api.list_checkpoints(nil, nil, cb)
+      end)
+      assert.is_false(res.enabled)
+      assert.are.equal("Checkpoints need a git repository", res.reason)
+    end)
+
+    it("takes no snapshot when turned off", function()
+      start({ checkpoints = false })
+      make_repo()
+      new_session()
+      ask("hello")()
+      local res = call(function(cb)
+        api.list_checkpoints(nil, nil, cb)
+      end)
+      assert.is_false(res.enabled)
+      assert.are.equal(1, #vim.split(vim.trim(git("log", "--all", "--format=%H")), "\n"))
+    end)
+  end)
+
+  it("logs each turn's token usage and sums it in the stats", function()
+    start()
+    new_session()
+    ask("hello")()
+    ask("again")()
+    local stats = require("agentic.stats")
+    local file = root .. "/.agentic/tokens.jsonl"
+    wait(function()
+      return vim.fn.filereadable(file) == 1 and #vim.fn.readfile(file) == 2
+    end, "two token log lines")
+    local entry = vim.json.decode(vim.fn.readfile(file)[1])
+    assert.are.same({ "echo", "Model 1", 100, 20, 50, 170 }, {
+      entry.provider,
+      entry.model,
+      entry.input,
+      entry.output,
+      entry.cached_read,
+      entry.total,
+    })
+    local lines = call(function(cb)
+      stats.collect(root, "echo", 7, function(l)
+        cb(l)
+      end)
+    end)
+    local row = "| echo · Model 1 | 2 | 200 | 40 | 100 | 340 |"
+    assert(vim.tbl_contains(lines, row), vim.inspect(lines))
+  end)
+
+  describe("mcphub", function()
+    --- Listens on a free localhost port, as mcp-hub would.
+    ---@return integer port, uv.uv_tcp_t server
+    local function listen()
+      local server = assert(vim.uv.new_tcp())
+      server:bind("127.0.0.1", 0)
+      server:listen(8, function()
+        local client = vim.uv.new_tcp()
+        if client then
+          server:accept(client)
+          client:close()
+        end
+      end)
+      return server:getsockname().port, server
+    end
+
+    it("passes mcphub's endpoint to new and reopened sessions when it answers", function()
+      local port, server = listen()
+      start({ mcphub = { enabled = true, port = port, wait_ms = 0 } })
+      local sid = new_session()
+      ask("/mcp")()
+      local expected = ("MCP: mcphub http http://localhost:%d/mcp"):format(port)
+      assert.are.equal(expected, said())
+
+      call(function(cb)
+        api.load_session(sid, cb)
+      end)
+      updates = {} -- drop the replayed history
+      ask("/mcp")()
+      assert.are.equal(expected, said())
+      server:close()
+    end)
+
+    it("starts sessions without MCP when mcp-hub isn't answering", function()
+      local port, server = listen()
+      server:close() -- a port nothing listens on
+      start({ mcphub = { enabled = true, port = port, wait_ms = 0 } })
+      new_session()
+      ask("/mcp")()
+      assert.are.equal("MCP: none", said())
+    end)
+
+    it("passes nothing when disabled", function()
+      local port, server = listen()
+      start({ mcphub = { enabled = false, port = port } })
+      new_session()
+      ask("/mcp")()
+      assert.are.equal("MCP: none", said())
+      server:close()
+    end)
   end)
 
   it("sends contexts before the prompt text", function()

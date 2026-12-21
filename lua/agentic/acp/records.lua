@@ -24,26 +24,54 @@ function M.dir(root)
   return vim.fs.joinpath(vim.fs.normalize(root):gsub("/$", ""), ".agentic")
 end
 
---- Writes `name` in the workspace's `.agentic` directory atomically. When the
---- directory doesn't exist yet, it's created with a `.gitignore` of `*`, so its
---- contents stay out of the repository.
+--- Calls `cb(dir)` once the workspace's `.agentic` directory exists. A new
+--- one gets a `.gitignore` of `*`, so its contents stay out of the repository.
+---@param root string
+---@param cb fun(dir: string)
+function M.ensure_dir(root, cb)
+  local dir = M.dir(root)
+  vim.uv.fs_stat(dir, function(stat_err)
+    vim.schedule(function()
+      if not stat_err then
+        return cb(dir)
+      end
+      require("agentic.acp.fs").write_file(vim.fs.joinpath(dir, ".gitignore"), "*\n", function()
+        cb(dir)
+      end)
+    end)
+  end)
+end
+
+--- Writes `name` in the workspace's `.agentic` directory atomically.
 ---@param root string
 ---@param name string
 ---@param data string
 ---@param cb fun(err: string?)
 function M.write(root, name, data, cb)
-  local fs = require("agentic.acp.fs")
-  local dir = M.dir(root)
-  vim.uv.fs_stat(dir, function(stat_err)
-    vim.schedule(function()
-      local function write()
-        fs.write_file_atomic(vim.fs.joinpath(dir, name), data, cb)
+  M.ensure_dir(root, function(dir)
+    require("agentic.acp.fs").write_file_atomic(vim.fs.joinpath(dir, name), data, cb)
+  end)
+end
+
+--- Appends `data` to `name` in the workspace's `.agentic` directory.
+---@param root string
+---@param name string
+---@param data string
+---@param cb fun(err: string?)?
+function M.append(root, name, data, cb)
+  cb = cb or function() end
+  M.ensure_dir(root, function(dir)
+    vim.uv.fs_open(vim.fs.joinpath(dir, name), "a", 420, function(open_err, fd)
+      if not fd then
+        return vim.schedule(function()
+          cb(open_err)
+        end)
       end
-      if not stat_err then
-        return write()
-      end
-      fs.write_file(vim.fs.joinpath(dir, ".gitignore"), "*\n", function()
-        write()
+      vim.uv.fs_write(fd, data, -1, function(write_err)
+        vim.uv.fs_close(fd)
+        vim.schedule(function()
+          cb(write_err)
+        end)
       end)
     end)
   end)

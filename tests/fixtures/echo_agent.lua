@@ -63,6 +63,7 @@ end
 ---@field options table[]
 ---@field running thread?
 ---@field cancelled boolean
+---@field mcpServers table[]?
 
 ---@type table<string, EchoSession>
 local sessions = {}
@@ -554,6 +555,14 @@ scenario("usage", "Send growing context usage (usage_update)", nil, function(ctx
   say(ctx, "Context is nearly full.")
 end)
 
+scenario("mcp", "Name the MCP servers this session was given", nil, function(ctx)
+  local names = {}
+  for _, server in ipairs(ctx.session.mcpServers or {}) do
+    names[#names + 1] = string.format("%s %s %s", server.name, server.type or "stdio", server.url or server.command or "")
+  end
+  say(ctx, #names > 0 and ("MCP: " .. table.concat(names, ", ")) or "MCP: none")
+end)
+
 scenario("title", "Rename the session (session_info_update)", "[title...]", function(ctx)
   local title = #ctx.args > 0 and table.concat(ctx.args, " ") or ("Echo stub " .. os.date("%H:%M:%S"))
   ctx.session.title = title
@@ -619,7 +628,9 @@ local function run_prompt(id, session, texts)
   session.cancelled = false
   local function finish(reason)
     session.running = nil
-    write({ id = id, result = { stopReason = reason } })
+    -- Every turn reports the same (fake) token usage.
+    local usage = { inputTokens = 100, outputTokens = 20, cachedReadTokens = 50, totalTokens = 170 }
+    write({ id = id, result = { stopReason = reason, usage = usage } })
   end
 
   local s, args = parse(texts)
@@ -680,6 +691,7 @@ local function open(params, id)
   if params.cwd then
     session.cwd = params.cwd
   end
+  session.mcpServers = params.mcpServers or session.mcpServers
   return session
 end
 
@@ -700,6 +712,7 @@ HANDLERS["initialize"] = function()
     agentCapabilities = {
       loadSession = true,
       sessionCapabilities = { list = E(), delete = E(), resume = E(), title = E() },
+      mcpCapabilities = { http = true, sse = false },
       promptCapabilities = { image = true, embeddedContext = true },
     },
     agentInfo = { name = "echo", version = "1" },

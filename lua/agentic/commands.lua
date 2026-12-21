@@ -141,18 +141,24 @@ function M.setup()
   })
 
   vim.api.nvim_create_user_command("AgenticStats", function(opts)
-    local days = tonumber(opts.args) or 7
-    api.stats(days, function(result, err)
-      if not ok(result, err) then
-        return
+    local provider, days
+    for _, arg in ipairs(opts.fargs) do
+      if tonumber(arg) then
+        days = tonumber(arg)
+      else
+        provider = arg
       end
-      local file = vim.fn.tempname() .. ".json"
-      vim.fn.writefile(vim.split(vim.inspect(result and result.data or result), "\n"), file)
-      vim.cmd("new " .. vim.fn.fnameescape(file))
-      vim.bo.filetype = "json"
-      vim.bo.bufhidden = "wipe"
-    end)
-  end, { nargs = "?", desc = "Agentic: Show usage stats" })
+    end
+    require("agentic.stats").open(provider, days)
+  end, {
+    nargs = "*",
+    desc = "Agentic: Usage stats ([provider] [days])",
+    complete = function()
+      return vim.tbl_filter(function(name)
+        return name ~= "echo"
+      end, vim.fn.sort(require("agentic.config").provider_names()))
+    end,
+  })
 
   vim.api.nvim_create_user_command("AgenticContexts", function()
     local st = util.getState()

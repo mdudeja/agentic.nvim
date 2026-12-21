@@ -1,9 +1,10 @@
---- Turn checkpoints: the server's `turnCheckpoint` hook snapshots the whole
---- working tree before each user turn. When it is on, each turn's `## You`
---- header offers a rollback (`<CR>`), and a turn that changed files ends with
---- a "N files changed — <CR> to review" line (see `agentic.ui.review`).
+--- Turn checkpoints: the whole working tree is snapshotted into git before
+--- each user turn (`agentic.acp.checkpoints`, `checkpoints` in the config).
+--- Each turn's `## You` header then offers a rollback (`<CR>`), and a turn that
+--- changed files ends with a "N files changed — <CR> to review" line (see
+--- `agentic.ui.review`).
 ---
---- Checkpoint paths are relative to the repository root the server reports.
+--- Checkpoint paths are relative to the repository root in the results.
 ---@class Agentic.checkpoints
 local M = {}
 
@@ -54,28 +55,28 @@ local function transcript()
   return buf and vim.api.nvim_buf_is_valid(buf) and buf or nil
 end
 
---- How the server titles a turn's checkpoint: its prompt's first non-blank
---- line, at most 72 characters.
+--- How a turn's checkpoint is titled: its prompt's first non-blank line, at
+--- most `checkpoints.title_max` characters.
 ---@param text string
 ---@return string
 local function title(text)
   for line in vim.gsplit(text or "", "\n", { plain = true }) do
     local trimmed = vim.trim(line)
     if trimmed ~= "" then
-      return trimmed:sub(1, 72)
+      return trimmed:sub(1, require("agentic.acp.checkpoints").options().title_max or 72)
     end
   end
   return ""
 end
 
---- The session's checkpoints, newest first. `cb(nil)` when the hook is off
---- (or the request failed).
+--- The session's checkpoints, newest first. `cb(nil, nil, reason)` when
+--- checkpoints are off or unavailable (or the request failed).
 ---@param limit integer?
----@param cb fun(checkpoints: Agentic.checkpoint[]?, root: string?)
+---@param cb fun(checkpoints: Agentic.checkpoint[]?, root: string?, reason: string?)
 function M.list(limit, cb)
   api.list_checkpoints(util.getState().session_id, limit, function(result, err)
     if err or not result or not result.enabled then
-      cb(nil)
+      cb(nil, nil, err and err.message or (result and result.reason) or nil)
       return
     end
     cb(result.checkpoints or {}, result.root)
@@ -86,7 +87,7 @@ end
 --- an argument.
 ---@param cb fun(checkpoint: Agentic.checkpoint?)
 function M.latest_turn(cb)
-  M.list(20, function(list)
+  M.list(20, function(list, _, reason)
     for _, c in ipairs(list or {}) do
       if c.kind == "turn" then
         cb(c)
@@ -94,7 +95,7 @@ function M.latest_turn(cb)
       end
     end
     if not list then
-      util.notify("turnCheckpoint is not enabled on the server", vim.log.levels.WARN)
+      util.notify(reason or "Checkpoints are unavailable", vim.log.levels.WARN)
     else
       util.notify("No checkpoints yet", vim.log.levels.WARN)
     end
@@ -161,7 +162,7 @@ local function unsaved()
 end
 
 --- Restores the whole working tree to checkpoint `sha` after confirming.
---- The server records a backup checkpoint first, so this can be undone.
+--- A backup checkpoint is recorded first, so this can be undone.
 ---@param sha string
 ---@param on_done? fun(result: table)
 function M.rollback(sha, on_done)

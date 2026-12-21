@@ -36,6 +36,9 @@
 ---@field views table<string, Agentic.config.win>?
 ---@field auto_context boolean?
 ---@field markdown boolean? -- highlight the transcript as markdown (and let render-markdown.nvim render it)
+---@field mcphub Agentic.config.mcphub|false? -- MCP through mcphub.nvim (`false` turns it off)
+---@field checkpoints Agentic.config.checkpoints|false? -- git snapshot before each turn (`false` turns it off)
+---@field stats Agentic.config.stats? -- `:AgenticStats` and the token log
 ---@field resume_last_session boolean?
 ---@field composer_keys table<string, string|string[]|false>?
 ---@field keys table<string, { action: string|fun(self: Agentic.ui.main), desc: string, mode: string|string[] }>?
@@ -114,6 +117,42 @@ local defaults = {
   -- `agentic.deps`).
   markdown = true,
 
+  -- MCP through mcphub.nvim: agentic starts mcphub (unless your own spec set
+  -- it up) and passes mcp-hub's endpoint to every session while it answers.
+  -- `mcphub = false` turns this off. `opts` is merged over what agentic
+  -- passes to mcphub's setup().
+  mcphub = {
+    enabled = true,
+    port = 37373,
+    runner = "bun",
+    mcp_hub_version = "4.2.1",
+    wait_ms = 5000,
+    opts = {},
+  },
+
+  -- Before each turn, snapshot the working tree into git (reflog of `ref`;
+  -- your index, stash and branches are untouched), for review and rollback.
+  -- Only in git repositories. `checkpoints = false` turns it off.
+  checkpoints = {
+    enabled = true,
+    ref = "refs/agentic/checkpoints",
+    exclude = { ":(exclude,glob)**/.agentic/**" },
+    keep = 200, -- newest kept; older ones are pruned every `prune_every` turns
+    prune_every = 20,
+    identity = { name = "agentic", email = "agentic@localhost" },
+    title_max = 72,
+  },
+
+  -- `:AgenticStats`: each turn's token usage is logged to the workspace's
+  -- `.agentic/tokens.jsonl`. `providers.<name>` (a table, or false to hide)
+  -- is merged over the built-in stats commands (see `agentic.stats`).
+  stats = {
+    days = 7,
+    timeout_ms = 15000,
+    token_log = true,
+    providers = {},
+  },
+
   -- Attach the file you were last editing (or the selection you opened the UI
   -- with) to every prompt, shown as a "(current)" chip. `<C-x>` in the
   -- composer skips it for one prompt.
@@ -140,6 +179,12 @@ local defaults = {
     { ["<leader>ct"] = { action = "toggle", desc = "Toggle Agentic UI", mode = { "n" } } },
   },
 }
+
+--- A copy of the defaults (before the user's options).
+---@return Agentic.config
+function M.defaults()
+  return vim.deepcopy(defaults)
+end
 
 function M.setup(options)
   M.options = vim.tbl_deep_extend("force", defaults, options or {})
