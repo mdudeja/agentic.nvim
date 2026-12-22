@@ -501,7 +501,20 @@ Checkpoints live in git (`refs/agentic/checkpoints`), never in `.agentic/`.
     `<leader>ah`  hand off to another agent
     `<leader>aS`  usage stats
 
-`keys` in the config adds more (|agentic-config|).
+`keys` in the config adds more (|agentic-config|). This one opens the composer
+with the selection attached and the prompt starting with `/explain-code`: >lua
+    keys = {
+      {
+        ["<leader>ae"] = {
+          mode = "v",
+          desc = "Agentic: Explain selection",
+          action = function()
+            require("agentic.context").global_visual_prompt("explain-code")
+          end,
+        },
+      },
+    }
+<
 
 ==============================================================================
 18. CONFIGURATION                                             *agentic-config*

@@ -51,6 +51,46 @@ describe("auto context", function()
     assert.is_nil(described.text)
   end)
 
+  it("opens the composer from visual mode with a slash command and the selection", function()
+    package.loaded["agentic.ui.slash"] = nil
+    local composer = vim.api.nvim_create_buf(false, true)
+    package.loaded["agentic.ui.main"] = {
+      get = function()
+        return {
+          show = function()
+            state.update("chat_buffer", composer)
+          end,
+        }
+      end,
+    }
+    vim.api.nvim_set_current_buf(buf)
+    context.global_visual_prompt("explain-code") -- not in visual mode: does nothing
+    assert.are.same({ "" }, vim.api.nvim_buf_get_lines(composer, 0, -1, false))
+
+    vim.cmd("normal! ggV")
+    context.global_visual_prompt("explain-code")
+    vim.cmd("normal! \27")
+    package.loaded["agentic.ui.main"] = nil
+    assert.are.same({ "/explain-code " }, vim.api.nvim_buf_get_lines(composer, 0, -1, false))
+  end)
+
+  it("tells the agent which file and lines the code is from", function()
+    local content = require("agentic.acp.content")
+    local function header(ctx)
+      local first
+      content.blocks(ctx, function(blocks)
+        first = vim.split(blocks[1].text, "\n")[1]
+      end)
+      return first
+    end
+    local path = vim.fn.getcwd() .. "/src/a.lua"
+    assert.are.equal("[Selection: src/a.lua:2-3]", header(context.selection_context(path, "b\nc", 2, 3)))
+    assert.are.equal("[Selection]", header(context.selection_context("", "b")))
+    state.update("current_buffer", buf)
+    assert.are.equal("[File: auto_" .. buf .. ".lua]", header(context.auto_context()))
+    assert.are.equal("[Diagnostics]", header({ type = "diagnostics", text = "x" }))
+  end)
+
   it("can be disabled in config", function()
     require("agentic.config").options.auto_context = false
     state.update("current_buffer", buf)

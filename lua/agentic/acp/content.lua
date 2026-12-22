@@ -112,6 +112,12 @@ function M.blocks(ctx, cb)
 
   if LABELED[kind] then
     local label = kind:sub(1, 1):upper() .. kind:sub(2)
+    -- Say where the code is from, so the agent can open the file around it.
+    local name = val(meta.name)
+    if (kind == "selection" or kind == "file") and name then
+      local first, last = val(meta.start), val(meta["end"])
+      label = label .. ": " .. name .. (first and last and (":%d-%d"):format(first, last) or "")
+    end
     return cb({ annotate({ type = "text", text = string.format("[%s]\n%s", label, text) }, ann) })
   end
 

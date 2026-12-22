@@ -38,7 +38,7 @@ With `lazy.nvim`:
     -- root = nil, -- workspace root; defaults to the Neovim cwd
   },
   keys = {
-    { "<leader>ct", function() require("agentic.ui.main").get():toggle() end, desc = "Toggle Agentic UI" },
+    { ["<leader>ct"] = { action = "toggle", mode = { "n", "v" }, desc = "Toggle Agentic UI" } },
   },
 }
 ```
@@ -106,7 +106,20 @@ prompt, with anything you type after it as its input.
 | `<C-c>` | clear picker-staged contexts |
 
 From visual mode anywhere, `<leader>av` (or `<leader>at`) opens the composer
-with the selection attached, ready for your question.
+with the selection attached, ready for your question. To start the prompt with
+a slash command too, such as a skill you use often, map it with `keys`:
+
+```lua
+keys = {
+  {
+    ["<leader>ae"] = {
+      mode = "v",
+      desc = "Agentic: Explain selection",
+      action = function() require("agentic.context").global_visual_prompt("explain-code") end,
+    },
+  },
+},
+```
 
 ### Composer keys
 

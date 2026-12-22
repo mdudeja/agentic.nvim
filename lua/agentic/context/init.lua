@@ -607,13 +607,18 @@ end
 -- ---------------------------------------------------------------------------
 
 --- Opens the composer with the current visual selection attached (as the
---- "current" context), ready for the question to be typed.
-function M.global_visual_prompt()
+--- "current" context), ready for the question to be typed. With `command`, the
+--- prompt starts with that slash command (e.g. "explain-code" for a skill).
+---@param command? string without the leading `/`
+function M.global_visual_prompt(command)
   if not require("agentic.selection").kind(vim.fn.mode()) then
     util.notify("No visual selection found", vim.log.levels.WARN)
     return
   end
   require("agentic.ui.main").get():show()
+  if command then
+    require("agentic.ui.slash").insert({ name = command, description = "" })
+  end
 end
 
 return M
