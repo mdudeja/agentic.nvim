@@ -34,6 +34,13 @@ M.check = function()
     vim.health.warn("snacks.nvim not found; falling back to vim.ui.select / vim.ui.input")
   end
 
+  local indexer = require("agentic.indexer").command()[1]
+  if vim.fn.executable(indexer) == 1 then
+    vim.health.ok("agentic-indexer found (`:AgenticChanges`)")
+  else
+    vim.health.info(("`%s` not installed (optional): `:AgenticChanges` is unavailable"):format(indexer))
+  end
+
   local mcp = require("agentic.mcp")
   vim.health.start("agentic.nvim: MCP (mcphub)")
   if not mcp.enabled() then

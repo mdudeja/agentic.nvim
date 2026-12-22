@@ -1,4 +1,5 @@
 :AgenticCancel	agentic.txt	/*:AgenticCancel*
+:AgenticChanges	agentic.txt	/*:AgenticChanges*
 :AgenticCheckpoints	agentic.txt	/*:AgenticCheckpoints*
 :AgenticClearContexts	agentic.txt	/*:AgenticClearContexts*
 :AgenticCommands	agentic.txt	/*:AgenticCommands*
@@ -22,6 +23,7 @@
 :AgenticTerminals	agentic.txt	/*:AgenticTerminals*
 :AgenticToggle	agentic.txt	/*:AgenticToggle*
 agentic-auto-context	agentic.txt	/*agentic-auto-context*
+agentic-changes	agentic.txt	/*agentic-changes*
 agentic-checkpoints	agentic.txt	/*agentic-checkpoints*
 agentic-commands	agentic.txt	/*agentic-commands*
 agentic-config	agentic.txt	/*agentic-config*

@@ -153,8 +153,9 @@ replace them.
 Rebind or disable (`false`) any of these via `composer_keys`. Globally:
 `<leader>am` model, `<leader>ao` mode, `<leader>ac` agent settings,
 `<leader>as` sessions, `<leader>ap` provider, `<leader>an` new session,
-`<leader>ax` cancel the running turn, `<leader>ad` review, `<leader>aD`
-checkpoints, `<leader>ah` handoff, `<leader>aS` stats.
+`<leader>ax` cancel the running turn, `<leader>ad` review, `<leader>ar`
+changes in reading order, `<leader>aD` checkpoints, `<leader>ah` handoff,
+`<leader>aS` stats.
 
 `:help agentic` has all of this inside Neovim (`:h :AgenticHandoff`,
 `:h agentic-notify`, …).
@@ -244,6 +245,28 @@ it. New, deleted and binary files are reviewed as a whole.
 Permission requests, edits included, use a plain picker. Review what an edit
 did after the turn instead.
 
+### Changes in reading order
+
+`:AgenticChanges` (`<leader>ar`) lists what the latest turn changed, in the
+order to read it: each file before the files that use it, with the
+declarations that changed, how the files are linked, and the tests to run.
+Without a checkpoint it shows uncommitted changes, and `:AgenticChanges main`
+(any branch, tag or commit) everything since then. The list stays open while
+you read:
+
+| Key | Action |
+|-----|--------|
+| `<CR>` | Open the file, or go to the declaration (a removed one is shown in the diff) |
+| `d` | Diff the file against the revision, in a new tab |
+| `]f` `[f` | Next / previous file |
+| `<Tab>` | Flip the order: dependencies first / entry points first |
+| `<C-q>` | Send the list to the quickfix list, in the same order |
+| `<C-l>` / `q` | Reload / close |
+
+It needs the `agentic-indexer` CLI on your `PATH` (or `indexer.cmd`) and an
+initialised workspace (`agentic-indexer init`). Files are read from disk, so
+save your own edits first.
+
 ### Commands
 
 | Command | Purpose |
@@ -264,6 +287,7 @@ did after the turn instead.
 | `:AgenticSkills [sync \| new [name] \| adopt]` | The shared skills and their links into each agent; `sync` creates missing links, `new` creates a skill, `adopt` makes an agent's, a collection's or the repo's skills global |
 | `:AgenticContexts` / `:AgenticClearContexts` | Inspect/clear staged context |
 | `:AgenticReview [sha]` | Review the changes since the latest turn checkpoint, or since the checkpoint `sha` |
+| `:AgenticChanges [rev]` | Changed files in reading order, with the changed declarations and tests to run, since the latest turn or since `rev` (needs `agentic-indexer`) |
 | `:AgenticCheckpoints` / `:AgenticRollback [sha]` | Checkpoint picker: `<CR>` rolls back, `<C-r>` reviews / roll back to `sha` directly |
 | `:AgenticLog` | Open the log buffer (includes the agent's stderr) |
 | `:AgenticDispose` | Stop the agent |
@@ -329,6 +353,7 @@ lua/agentic/
   rpc/api.lua         the calls the UI makes
   checkpoints.lua     turn checkpoints in the transcript (rollback, review line)
   handoff.lua         :AgenticHandoff
+  indexer.lua         runs the agentic-indexer CLI
   skills.lua          shared skills directory (sync, new, adopt)
   secrets.lua         secret commands for agents' environments
   notify.lua          turn-end / waiting notifications
@@ -346,6 +371,7 @@ lua/agentic/
     question.lua      questions (permissions, forms, sign-in choice)
     terminal.lua      agent shells for terminal requests
     review.lua        review of a checkpoint's changes
+    changes.lua       :AgenticChanges (reading order from agentic-indexer)
     checkpoints.lua   checkpoint picker
     log.lua           log buffer
     settings.lua      agent config option pickers (model, mode, any other) and mode cycling
@@ -568,6 +594,11 @@ require("agentic").setup({
     sources = {}, -- skill collections `:AgenticSkills adopt` offers to link in
   },
   handoff = { max_transcript_chars = 60000, max_diff_bytes = 60000 },
+  indexer = { -- :AgenticChanges
+    cmd = { "agentic-indexer" },
+    timeout_ms = 60000,
+    direction = "dependencies-first", -- or "entry-first"
+  },
   stats = {
     days = 7, -- default period for :AgenticStats
     token_log = true, -- log each turn's tokens to .agentic/tokens.jsonl

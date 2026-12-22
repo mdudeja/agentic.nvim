@@ -229,6 +229,16 @@ function M.setup()
     end
   end, { nargs = "?", desc = "Agentic: Review changes since the latest turn checkpoint (or the given sha)" })
 
+  vim.api.nvim_create_user_command("AgenticChanges", function(opts)
+    require("agentic.ui.changes").open(opts.args ~= "" and opts.args or nil)
+  end, {
+    nargs = "?",
+    desc = "Agentic: Changed files in reading order, since the latest turn (or the given revision)",
+    complete = function(lead)
+      return require("agentic.ui.changes").complete(lead)
+    end,
+  })
+
   vim.api.nvim_create_user_command("AgenticCheckpoints", function()
     require("agentic.ui.checkpoints").open()
   end, { desc = "Agentic: Pick a turn checkpoint to roll back to or review" })

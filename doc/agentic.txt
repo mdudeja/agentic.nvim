@@ -232,6 +232,20 @@ hunk writes the checkpoint's lines back and saves the file (only the buffer,
 if it has unsaved changes). Rejecting a file restores it, or deletes it if the
 turn created it.
 
+Changes in reading order                                     *agentic-changes*
+    |:AgenticChanges| (`<leader>ar`) lists the changed files in the order to
+    read them, each before the files that use it, with the declarations that
+    changed and the tests to run. It needs the `agentic-indexer` CLI
+    (`indexer.cmd`) and a workspace set up with `agentic-indexer init`. Files
+    are read from disk, so save your own edits first. Keys in the list:
+
+    `<CR>`         open the file or declaration (a removed one: in the diff)
+    `d`            diff the file against the revision, in a new tab
+    `]f` `[f`      next / previous file
+    `<Tab>`        dependencies first / entry points first
+    `<C-q>`        send the list to the quickfix list
+    `<C-l>` `q`    reload / close
+
 ==============================================================================
 8. HANDOFF                                                   *agentic-handoff*
 
@@ -453,6 +467,11 @@ Checkpoints live in git (`refs/agentic/checkpoints`), never in `.agentic/`.
 :AgenticReview [sha]                                          *:AgenticReview*
     Review the changes since the latest turn's checkpoint, or since `sha`.
 
+:AgenticChanges [rev]                                        *:AgenticChanges*
+    Changed files in reading order (|agentic-changes|) since the latest
+    turn's checkpoint, or uncommitted changes when there is none. With `rev`,
+    since that branch, tag or commit.
+
 :AgenticCheckpoints                                      *:AgenticCheckpoints*
     Checkpoint picker: `<CR>` rolls back, `<C-r>` reviews.
 
@@ -497,6 +516,7 @@ Checkpoints live in git (`refs/agentic/checkpoints`), never in `.agentic/`.
     `<leader>ac`  agent settings
     `<leader>ax`  cancel the running turn
     `<leader>ad`  review the latest turn's changes
+    `<leader>ar`  changes in reading order
     `<leader>aD`  checkpoints (roll back, review)
     `<leader>ah`  hand off to another agent
     `<leader>aS`  usage stats
@@ -552,6 +572,10 @@ with the selection attached and the prompt starting with `/explain-code`: >lua
         keep = 200, prune_every = 20,
         identity = { name = "agentic", email = "agentic@localhost" },
         title_max = 72,
+      },
+      indexer = {               -- |agentic-changes|
+        cmd = { "agentic-indexer" }, timeout_ms = 60000,
+        direction = "dependencies-first",
       },
       stats = {                 -- |agentic-stats|
         days = 7, timeout_ms = 15000, token_log = true, providers = {},

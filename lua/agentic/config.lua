@@ -26,6 +26,11 @@
 ---@field title string? -- float / split title
 ---@field padding integer? -- left/right breathing room inside the window
 
+---@class Agentic.config.indexer
+---@field cmd string[]? -- the agentic-indexer CLI
+---@field timeout_ms integer?
+---@field direction ("dependencies-first"|"entry-first")? -- initial reading order
+
 ---@class Agentic.config
 ---@field debug boolean?
 ---@field provider Agentic.config.provider
@@ -42,6 +47,7 @@
 ---@field notify Agentic.config.notify|false? -- turn-end and waiting notifications (`false` turns them off)
 ---@field skills Agentic.config.skills? -- one skills directory linked into every agent's
 ---@field handoff Agentic.config.handoff? -- `:AgenticHandoff` limits
+---@field indexer Agentic.config.indexer? -- agentic-indexer, for `:AgenticChanges`
 ---@field resume_last_session boolean?
 ---@field composer_keys table<string, string|string[]|false>?
 ---@field keys table<string, { action: string|fun(self: Agentic.ui.main), desc: string, mode: string|string[] }>?
@@ -187,6 +193,14 @@ local defaults = {
   handoff = {
     max_transcript_chars = 60000,
     max_diff_bytes = 60000,
+  },
+
+  -- `:AgenticChanges`: the agentic-indexer CLI, and the reading order it
+  -- starts with ("dependencies-first" or "entry-first").
+  indexer = {
+    cmd = { "agentic-indexer" },
+    timeout_ms = 60000,
+    direction = "dependencies-first",
   },
 
   -- Attach the file you were last editing (or the selection you opened the UI

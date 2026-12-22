@@ -370,9 +370,33 @@ function M.reject_hunk(file, hunk)
   M.refresh()
 end
 
---- Opens the file in a new tab beside its checkpoint version, both in diff
---- mode: `do` / `dp` and `]c` work as usual. `q` in the checkpoint side
---- closes the tab.
+--- Opens a file in a new tab beside an earlier version of it, both in diff
+--- mode: `do` / `dp` and `]c` work as usual. `q` in the earlier version's
+--- side closes the tab.
+---@param abs string
+---@param lines string[] the earlier version
+---@param name string its buffer's name
+---@return integer win the earlier version's window
+---@return integer buf
+function M.split(abs, lines, name)
+  vim.api.nvim_set_current_win(util.editor_window())
+  vim.cmd("tabnew " .. vim.fn.fnameescape(abs))
+  vim.cmd("diffthis")
+  vim.cmd("leftabove vnew")
+  local base = vim.api.nvim_get_current_buf()
+  vim.bo[base].buftype = "nofile"
+  vim.bo[base].bufhidden = "wipe"
+  vim.bo[base].swapfile = false
+  vim.api.nvim_buf_set_lines(base, 0, -1, false, lines)
+  vim.bo[base].modifiable = false
+  pcall(vim.api.nvim_buf_set_name, base, name)
+  vim.bo[base].filetype = vim.filetype.match({ filename = abs }) or ""
+  vim.cmd("diffthis")
+  vim.keymap.set("n", "q", "<cmd>tabclose<CR>", { buffer = base, nowait = true, desc = "Close diff" })
+  return vim.api.nvim_get_current_win(), base
+end
+
+--- Opens the file beside its checkpoint version (see `split`).
 ---@param file Agentic.review.file
 function M.open_split(file)
   if file.binary or file.status == "deleted" then
@@ -381,21 +405,8 @@ function M.open_split(file)
   end
   local st = assert(current)
 
-  vim.api.nvim_set_current_win(util.editor_window())
-  vim.cmd("tabnew " .. vim.fn.fnameescape(file.abs))
-  vim.cmd("diffthis")
-  vim.cmd("leftabove vnew")
-  local base = vim.api.nvim_get_current_buf()
-  vim.bo[base].buftype = "nofile"
-  vim.bo[base].bufhidden = "wipe"
-  vim.bo[base].swapfile = false
-  vim.api.nvim_buf_set_lines(base, 0, -1, false, file.base or {})
-  vim.bo[base].modifiable = false
-  pcall(vim.api.nvim_buf_set_name, base, "agentic://checkpoint/" .. checkpoints.short(st.sha) .. "/" .. file.path)
-  vim.bo[base].filetype = vim.filetype.match({ filename = file.abs }) or ""
-  vim.cmd("diffthis")
-
-  vim.keymap.set("n", "q", "<cmd>tabclose<CR>", { buffer = base, nowait = true, desc = "Close checkpoint diff" })
+  local name = "agentic://checkpoint/" .. checkpoints.short(st.sha) .. "/" .. file.path
+  local _, base = M.split(file.abs, file.base or {}, name)
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = base,
     once = true,
