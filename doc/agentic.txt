@@ -274,6 +274,9 @@ agent's skill creator made while you worked in a project:
 - real skill directories in an agent's own skills directory: adopting one
   moves it into the shared directory and links it back, so that agent keeps
   it and every other agent gets it;
+- skills in a collection listed in `skills.sources`, such as a cloned repo's
+  `skills/` directory (`sources = { "~/src/my-skills/skills" }`): adopting one
+  links it into the shared directory, so it follows changes to the collection;
 - skills in the current repo (`skills.project_dirs`: `.claude/skills`,
   `.codex/skills`, `.gemini/skills`, `.github/skills`, `.opencode/skills`,
   `.agentic/skills`): you choose to copy it (the repo keeps its own) or move
@@ -546,6 +549,7 @@ Checkpoints live in git (`refs/agentic/checkpoints`), never in `.agentic/`.
       },
       skills = {                -- |agentic-skills|
         dir = "{xdg_config}/agentic/skills", link = true, targets = {},
+        sources = {},
       },
       handoff = { max_transcript_chars = 60000, max_diff_bytes = 60000 },
       composer_keys = {         -- |agentic-keys|; false disables one

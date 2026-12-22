@@ -13,6 +13,7 @@ local M = {}
 ---@field link boolean? -- link skills into the agents' directories at startup
 ---@field targets table<string, string|false>? -- per provider: its skills directory (merged over the built-in ones)
 ---@field project_dirs string[]? -- skills directories inside a repo, offered by `:AgenticSkills adopt`
+---@field sources string[]? -- skill collections (e.g. a cloned repo's `skills/`), offered by `:AgenticSkills adopt` as links
 
 ---@class Agentic.skills.skill
 ---@field name string
@@ -52,7 +53,7 @@ local function options()
   return vim.tbl_extend(
     "keep",
     opts,
-    { dir = "{xdg_config}/agentic/skills", link = true, targets = {}, project_dirs = M.project_dirs }
+    { dir = "{xdg_config}/agentic/skills", link = true, targets = {}, project_dirs = M.project_dirs, sources = {} }
   )
 end
 
@@ -232,12 +233,13 @@ end
 ---@field name string
 ---@field path string -- the skill's directory
 ---@field description string?
----@field source "agent"|"repo"
----@field where string -- the provider, or the directory relative to the repo
+---@field source "agent"|"repo"|"collection"
+---@field where string -- the provider, the directory relative to the repo, or the collection's directory
 ---@field taken boolean -- the shared directory already has a skill with this name
 
 --- Skills that aren't in the shared directory: real directories in an
---- agent's own skills directory, and skills in the repo's agent directories.
+--- agent's own skills directory, skills in the configured collections
+--- (`skills.sources`), and skills in the repo's agent directories.
 ---@param root string the repository (or workspace) root
 ---@return Agentic.skills.candidate[]
 function M.candidates(root)
@@ -264,11 +266,20 @@ function M.candidates(root)
   for _, t in ipairs(targets()) do
     add(scan(t.dir), "agent", t.id)
   end
+  local is_source = {}
+  for _, source in ipairs(options().sources or {}) do
+    local dir = expand(source)
+    if not is_source[dir] then
+      is_source[dir] = true
+      add(scan(dir), "collection", vim.fn.fnamemodify(dir, ":~"))
+    end
+  end
   root = vim.fs.normalize(root):gsub("/$", "")
   for _, rel in ipairs(options().project_dirs or {}) do
     local dir = vim.fs.joinpath(root, rel)
     -- A repo dir that is an agent's global dir (the repo is $HOME) isn't the repo's.
-    local is_global = false
+    -- Nor is one already offered as a collection.
+    local is_global = is_source[dir] or false
     for _, t in ipairs(targets()) do
       is_global = is_global or t.dir == dir
     end
@@ -312,7 +323,8 @@ local function move_tree(from, to)
 end
 
 --- Puts a candidate in the shared directory. An agent's skill is moved and
---- replaced by a link, so that agent keeps it. A repo's skill is copied
+--- replaced by a link, so that agent keeps it. A collection's skill is linked,
+--- so it follows changes to the collection. A repo's skill is copied
 --- (`how = "copy"`, the repo keeps its own) or moved out of the repo
 --- (`how = "move"`); nothing is linked inside a repo.
 ---@param c Agentic.skills.candidate
@@ -327,6 +339,9 @@ function M.adopt(c, how)
     if c.source == "agent" then
       move_tree(c.path, dest)
       assert(vim.uv.fs_symlink(dest, c.path), "could not link " .. c.path)
+    elseif c.source == "collection" then
+      vim.fn.mkdir(M.dir(), "p")
+      assert(vim.uv.fs_symlink(c.path, dest), "could not link " .. dest)
     elseif how == "move" then
       move_tree(c.path, dest)
     else
@@ -343,7 +358,9 @@ end
 ---@param c Agentic.skills.candidate
 ---@return string
 function M.label(c)
-  local where = c.source == "agent" and (c.where .. "'s skills") or ("repo " .. c.where)
+  local where = c.source == "agent" and (c.where .. "'s skills")
+    or c.source == "collection" and c.where
+    or ("repo " .. c.where)
   return ("%s  (%s)%s%s"):format(
     c.name,
     where,
@@ -381,7 +398,7 @@ function M.pick_adopt(root)
         M.pick_adopt(root)
       end)
     end
-    if c.source == "agent" then
+    if c.source ~= "repo" then
       return done(M.adopt(c))
     end
     local choices = { "Copy (the repo keeps its own)", "Move (remove it from the repo)", "Cancel" }
@@ -468,7 +485,7 @@ function M.command(action, arg)
   if adoptable > 0 then
     vim.list_extend(lines, {
       "",
-      ("%d skill%s outside this directory (an agent's own, or this repo's): `:AgenticSkills adopt` makes them global.")
+      ("%d skill%s outside this directory (an agent's own, a collection's, or this repo's): `:AgenticSkills adopt` makes them global.")
           :format(
             adoptable,
             adoptable == 1 and "" or "s"

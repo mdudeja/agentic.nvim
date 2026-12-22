@@ -174,11 +174,13 @@ local defaults = {
 
   -- One skills directory (each skill a directory with SKILL.md), symlinked
   -- into every installed agent's own skills directory at startup. `targets`
-  -- maps a provider to its skills directory (false skips it).
+  -- maps a provider to its skills directory (false skips it). `sources` are
+  -- skill collections `:AgenticSkills adopt` offers to link in, one by one.
   skills = {
     dir = "{xdg_config}/agentic/skills",
     link = true,
     targets = {},
+    sources = {},
   },
 
   -- `:AgenticHandoff`: how much of the transcript and diff the notes keep.

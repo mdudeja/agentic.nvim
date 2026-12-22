@@ -78,10 +78,13 @@ describe("skills: new and adopt", function()
     vim.fn.writefile({ "extra" }, repo .. "/.claude/skills/repo-skill/notes.md")
     skill(repo .. "/.agentic/skills/clash", "Same name as a shared one")
     skill(home .. "/canon/clash", "Already shared")
+    skill(home .. "/collection/collected", "From a collection")
     require("agentic.config").setup({
       skills = {
         dir = home .. "/canon",
         targets = { claude = home .. "/claude/skills", codex = false, gemini = false, copilot = false, opencode = false },
+        -- A missing directory is ignored.
+        sources = { home .. "/collection/", home .. "/missing" },
       },
     })
     skills = require("agentic.skills")
@@ -106,10 +109,11 @@ describe("skills: new and adopt", function()
     return out
   end
 
-  it("offers agents' own skills and the repo's, marking names already shared", function()
+  it("offers agents' own skills, collections' and the repo's, marking names already shared", function()
     assert.are.same({
       ["made-by-claude"] = { "agent", "claude", false },
       ["repo-skill"] = { "repo", ".claude/skills", false },
+      collected = { "collection", vim.fn.fnamemodify(home .. "/collection", ":~"), false },
       clash = { "repo", ".agentic/skills", true },
     }, by_name(skills.candidates(repo)))
   end)
@@ -120,6 +124,23 @@ describe("skills: new and adopt", function()
     assert.are.equal(1, vim.fn.filereadable(home .. "/canon/made-by-claude/SKILL.md"))
     assert.are.equal(home .. "/canon/made-by-claude", vim.uv.fs_readlink(home .. "/claude/skills/made-by-claude"))
     assert.is_nil(by_name(skills.candidates(repo))["made-by-claude"])
+  end)
+
+  it("links a collection's skill, leaving the collection as it was", function()
+    assert.is_true(skills.adopt(candidate("collected")))
+    assert.are.equal(home .. "/collection/collected", vim.uv.fs_readlink(home .. "/canon/collected"))
+    assert.are.equal("directory", vim.uv.fs_lstat(home .. "/collection/collected").type)
+    assert.are.equal(home .. "/canon/collected", vim.uv.fs_readlink(home .. "/claude/skills/collected"))
+    assert.is_true(candidate("collected").taken)
+  end)
+
+  it("offers a repo directory that is also a collection only as a collection", function()
+    require("agentic.config").options.skills.sources = { repo .. "/.claude/skills" }
+    local found = vim.tbl_filter(function(c)
+      return c.name == "repo-skill"
+    end, skills.candidates(repo))
+    assert.are.equal(1, #found)
+    assert.are.equal("collection", found[1].source)
   end)
 
   it("copies or moves a repo's skill, never linking inside the repo", function()

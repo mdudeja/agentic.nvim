@@ -248,7 +248,7 @@ did after the turn instead.
 | `:AgenticSettings [id]` | Pick any setting the agent exposes, then its value (each with the agent's description); with an id (completed), go straight to that setting |
 | `:AgenticStats [provider] [days]` | Usage stats: each agent's own stats command where it has one (`opencode stats`, `ccusage` for Claude when installed), the `/usage`-style command to send otherwise, and the tokens logged in this workspace (`.agentic/tokens.jsonl`) per agent and model |
 | `:AgenticHandoff [provider]` | Continue this session's task on another agent (or a fresh session of this one): saves handoff notes to `.agentic/handoffs/`, opens a new session there with the notes attached and the prompt filled in |
-| `:AgenticSkills [sync \| new [name] \| adopt]` | The shared skills and their links into each agent; `sync` creates missing links, `new` creates a skill, `adopt` makes an agent's or the repo's skills global |
+| `:AgenticSkills [sync \| new [name] \| adopt]` | The shared skills and their links into each agent; `sync` creates missing links, `new` creates a skill, `adopt` makes an agent's, a collection's or the repo's skills global |
 | `:AgenticContexts` / `:AgenticClearContexts` | Inspect/clear staged context |
 | `:AgenticReview [sha]` | Review the changes since the latest turn checkpoint, or since the checkpoint `sha` |
 | `:AgenticCheckpoints` / `:AgenticRollback [sha]` | Checkpoint picker: `<CR>` rolls back, `<C-r>` reviews / roll back to `sha` directly |
@@ -424,6 +424,10 @@ shows the state; `skills.link = false` turns the linking off.
   moved out of the repo, as you choose; nothing is linked inside a repo, since
   a committed link to your home directory breaks for others. A name the
   shared directory already has is never overwritten.
+- `skills.sources` lists skill collections, such as a cloned repo's `skills/`
+  directory: `sources = { "~/src/my-skills/skills" }`. `adopt` offers their
+  skills too, and links the ones you pick instead of copying them, so they
+  follow changes to the collection. Nothing is linked until you pick it.
 
 **Secrets.** A provider's `env` value can be a command instead of a string.
 It runs each time that agent starts, and its output goes only into the agent's
@@ -548,6 +552,7 @@ require("agentic").setup({
     dir = "~/.config/agentic/skills", -- one directory per skill, with SKILL.md
     link = true, -- symlink them into each installed agent's skills directory
     targets = {}, -- per provider: its skills directory, or false to skip it
+    sources = {}, -- skill collections `:AgenticSkills adopt` offers to link in
   },
   handoff = { max_transcript_chars = 60000, max_diff_bytes = 60000 },
   stats = {
