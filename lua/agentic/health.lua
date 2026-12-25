@@ -45,25 +45,25 @@ M.check = function()
   vim.health.start("agentic.nvim: MCP (mcphub)")
   if not mcp.enabled() then
     vim.health.info("Off (`mcphub = false`)")
-  elseif not pcall(require, "mcphub") then
-    vim.health.warn("mcphub.nvim is not installed: sessions start without MCP servers")
+  elseif not mcp.hub() then
+    vim.health.warn("Sessions start without MCP servers: " .. select(2, mcp.hub()))
   else
     local opts = mcp.hub_options()
     if opts.use_bundled_binary then
-      vim.health.ok(("Bundled mcp-hub, run with %s: %s"):format(opts.cmd, opts.cmdArgs[1]))
+      vim.health.ok("Bundled mcp-hub: " .. require("mcphub.utils").get_bundled_mcp_path())
     elseif vim.fn.executable("mcp-hub") == 1 then
       vim.health.ok("mcp-hub on PATH: " .. vim.fn.exepath("mcp-hub"))
     else
-      vim.health.warn("mcp-hub is not built: run `:Lazy build mcphub.nvim` (needs `bun`)")
+      vim.health.warn("mcp-hub is not built: run `:Lazy build mcphub.nvim` (needs Node.js 22+ and npm)")
     end
     local st = require("mcphub").get_state()
     local hub = st.hub_instance
     if hub and hub.ready then
-      vim.health.ok("mcp-hub is running; sessions get " .. mcp.endpoint())
+      vim.health.ok("mcp-hub is running; sessions reach it through this Neovim")
     elseif st.setup_state == "in_progress" or st.setup_state == "completed" then
-      vim.health.info("mcp-hub is starting; sessions get " .. mcp.endpoint() .. " once it answers")
+      vim.health.info("mcp-hub isn't up (starting, or see `:MCPHub`); sessions get its tools once it is")
     elseif st.setup_state == "failed" then
-      vim.health.warn("mcphub's setup failed (see `:MCPHub`): sessions start without MCP servers")
+      vim.health.warn("mcphub's setup failed (see `:MCPHub`): sessions only get mcphub's editor tools")
     else
       vim.health.info("mcphub isn't set up yet; agentic's setup() starts it")
     end

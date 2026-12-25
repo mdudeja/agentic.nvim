@@ -48,7 +48,7 @@ doesn't handle API keys unless you ask it to (|agentic-secrets|).
   `providers.<name>.cmd` to start one differently (|agentic-config|).
 - snacks.nvim for pickers and prompts (otherwise |vim.ui.select()| and
   |vim.ui.input()|).
-- Optional: mcphub.nvim for MCP servers (|agentic-mcp|), built with bun;
+- Optional: mcphub.nvim 7.2+ for MCP servers (|agentic-mcp|; Node.js 22+, npm);
   render-markdown.nvim, blink.cmp, lualine.nvim, edgy.nvim, which-key.nvim
   (|agentic-integrations|).
 
@@ -356,18 +356,28 @@ more are reported, in the editor.
 ==============================================================================
 12. MCP (MCPHUB)                                                 *agentic-mcp*
 
-MCP servers come from mcphub.nvim. Its mcp-hub serves every server in
-`~/.config/mcphub/servers.json` at one endpoint, `http://localhost:37373/mcp`,
-and agentic passes that endpoint to every session it starts or opens, for
-every agent that supports HTTP MCP servers (all five do).
+MCP servers come from mcphub.nvim 7.2 or later. Its mcp-hub runs every server
+in `~/.config/mcphub/servers.json`, and agentic gives every session it starts or
+opens, for every agent, mcphub's bridge: a small stdio MCP server that relays to
+this Neovim over a private socket. Through it the agent gets the servers' tools
+and mcphub's editor tools (unsaved buffers, diagnostics, LSP queries, diff
+review).
 
-- `import = "agentic.deps"` installs mcphub.nvim and builds mcp-hub with bun.
-  agentic's |agentic.setup()| starts it, unless your own spec set mcphub up.
-- A new session waits up to `mcphub.wait_ms` (5000) for an mcp-hub that is
-  still starting. If it isn't answering, the session starts without MCP
-  servers and the log says so once.
-- `mcphub.port` changes the port; `mcphub.opts` is merged over what agentic
-  passes to mcphub's setup(); `mcphub = false` turns MCP off.
+- `import = "agentic.deps"` installs mcphub.nvim and builds the mcp-hub version
+  it needs (Node.js 22+ and npm). agentic's |agentic.setup()| starts it, unless
+  your own spec set mcphub up.
+- An agent's first tool listing waits up to `mcphub.wait_ms` (5000) for an
+  mcp-hub that is still starting; servers that come up later are announced.
+- A project can have its own servers in `.mcphub/servers.json`. mcphub shows the
+  file and asks before using it, and again when it changes. Sessions follow the
+  hub Neovim is on, so |:cd| into another project changes the tools of open
+  sessions too.
+- Neovim stops the hubs it used when it exits, unless another editor or MCP
+  client is connected to them.
+- To hide the editor tools: >lua
+    mcphub = { opts = { bridge = { exclude_servers = { "neovim", "mcphub" } } } }
+<- `mcphub.port` changes the global hub's port; `mcphub.opts` is merged over what
+  agentic passes to mcphub's setup(); `mcphub = false` turns MCP off.
 - Manage the servers themselves with `:MCPHub`.
 
 ==============================================================================
@@ -564,7 +574,7 @@ with the selection attached and the prompt starting with `/explain-code`: >lua
       auto_context = true,      -- |agentic-auto-context|
       resume_last_session = true,
       mcphub = {                -- |agentic-mcp|, or false
-        enabled = true, port = 37373, runner = "bun", wait_ms = 5000,
+        enabled = true, port = 37373, wait_ms = 5000,
         opts = {},
       },
       checkpoints = {           -- |agentic-checkpoints|, or false

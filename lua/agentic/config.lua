@@ -127,14 +127,12 @@ local defaults = {
   markdown = true,
 
   -- MCP through mcphub.nvim: agentic starts mcphub (unless your own spec set
-  -- it up) and passes mcp-hub's endpoint to every session while it answers.
-  -- `mcphub = false` turns this off. `opts` is merged over what agentic
+  -- it up) and gives every session its bridge to this Neovim (see
+  -- `agentic.mcp`). `mcphub = false` turns this off. `opts` is merged over what agentic
   -- passes to mcphub's setup().
   mcphub = {
     enabled = true,
     port = 37373,
-    runner = "bun",
-    mcp_hub_version = "4.2.1",
     wait_ms = 5000,
     opts = {},
   },

@@ -23,7 +23,7 @@ questions, file reads and writes, terminals).
 - [snacks.nvim](https://github.com/folke/snacks.nvim) for pickers/prompts
   (falls back to `vim.ui.select`/`vim.ui.input` if absent).
 - Optional: [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim) for MCP
-  servers (see [MCP](#mcp)), built with [bun](https://bun.sh).
+  servers (see [MCP](#mcp)): 7.2 or later, with Node.js 22+ and npm.
 
 ## Install
 
@@ -357,7 +357,7 @@ lua/agentic/
   skills.lua          shared skills directory (sync, new, adopt)
   secrets.lua         secret commands for agents' environments
   notify.lua          turn-end / waiting notifications
-  mcp.lua             mcphub endpoint for sessions
+  mcp.lua             mcphub's bridge for sessions
   stats.lua           :AgenticStats and the token log
   context/init.lua    EditorContext provider (pickers → staged contexts)
   context/mentions.lua  `@` mention parsing/resolution
@@ -505,23 +505,28 @@ reported, in the editor.
 
 ## MCP
 
-MCP servers come from [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim).
-Its mcp-hub serves every server in `~/.config/mcphub/servers.json` at one
-endpoint, `http://localhost:37373/mcp`, and agentic passes that endpoint to
-each session it starts or opens, for every agent.
+MCP servers come from [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim)
+7.2 or later. Its mcp-hub runs every server in `~/.config/mcphub/servers.json`,
+and agentic gives each session it starts or opens, for every agent, mcphub's
+bridge: a small stdio MCP server that relays to this Neovim over a private
+socket. Through it the agent gets the servers' tools and mcphub's editor tools
+(unsaved buffers, diagnostics, LSP queries, diff review).
 
-- `import = "agentic.deps"` installs mcphub.nvim and builds mcp-hub into its
-  `bundled/` directory with bun. agentic's `setup()` then starts it, unless
-  your own spec already set mcphub up.
-- A session waits up to `mcphub.wait_ms` (5 s) for an mcp-hub that is still
-  starting. If mcp-hub isn't answering, the session starts without MCP servers
-  and the log says so once.
-- In a project with its own mcphub config (`.mcphub/servers.json`, see
-  mcphub's workspaces), mcphub runs a separate hub for it on its own port, and
-  new sessions get that hub's endpoint. A session keeps the endpoint it started
-  with: after `:cd` into another project, only new sessions use the new hub.
-  mcphub stops a hub `shutdown_delay` (5 min) after Neovim leaves it, even if a
-  session still uses it.
+- `import = "agentic.deps"` installs mcphub.nvim and builds the mcp-hub version
+  it needs into its `bundled/` directory (Node.js 22+ and npm). agentic's
+  `setup()` then starts it, unless your own spec already set mcphub up.
+- An agent's first tool listing waits up to `mcphub.wait_ms` (5 s) for an
+  mcp-hub that is still starting; servers that come up later are announced to
+  the agent.
+- A project can have its own servers in `.mcphub/servers.json` (or
+  `.vscode/mcp.json`, `.cursor/mcp.json`; see mcphub's workspaces). mcphub shows
+  the file and asks before using it, and again when it changes. Sessions follow
+  the hub Neovim is on, so `:cd` into another project changes the tools of open
+  sessions too.
+- Neovim stops the hubs it used when it exits, unless another editor or MCP
+  client is connected to them.
+- To hide the editor tools, set `mcphub = { opts = { bridge = {
+  exclude_servers = { "neovim", "mcphub" } } } }`.
 - `mcphub = false` turns this off. `mcphub.opts` is merged over what agentic
   passes to mcphub's `setup()`. Manage the servers themselves with `:MCPHub`.
 
@@ -572,8 +577,8 @@ require("agentic").setup({
   auto_context = true, -- attach the current file / opening selection
   resume_last_session = true, -- continue the last session on startup / provider switch
   mcphub = { -- or false
-    port = 37373, -- mcp-hub's port; sessions get http://localhost:<port>/mcp
-    wait_ms = 5000, -- how long a new session waits for a starting mcp-hub
+    port = 37373, -- the global mcp-hub's port
+    wait_ms = 5000, -- how long an agent's first tool listing waits for a starting mcp-hub
     opts = {}, -- merged over what agentic passes to mcphub's setup()
   },
   checkpoints = { -- or false

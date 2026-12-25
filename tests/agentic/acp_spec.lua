@@ -424,90 +424,176 @@ describe("acp backend", function()
   end)
 
   describe("mcphub", function()
-    --- Listens on a free localhost port, as mcp-hub would.
-    ---@return integer port, uv.uv_tcp_t server
-    local function listen()
-      local server = assert(vim.uv.new_tcp())
-      server:bind("127.0.0.1", 0)
-      server:listen(8, function()
-        local client = vim.uv.new_tcp()
-        if client then
-          server:accept(client)
-          client:close()
-        end
-      end)
-      return server:getsockname().port, server
+    --- Stands in for mcphub.nvim.
+    ---@param setup_state string
+    ---@param acp_server (fun(): table?, string?)|nil
+    local function stub_mcphub(setup_state, acp_server)
+      package.loaded["mcphub"] = {
+        get_state = function()
+          return { setup_state = setup_state }
+        end,
+        acp_server = acp_server,
+      }
     end
 
-    it("passes mcphub's endpoint to new and reopened sessions when it answers", function()
-      local port, server = listen()
-      start({ mcphub = { enabled = true, port = port, wait_ms = 0 } })
+    local function bridge()
+      return { name = "mcphub", command = "relay", args = { "sock" }, env = {} }
+    end
+
+    after_each(function()
+      package.loaded["mcphub"] = nil
+      package.loaded["mcphub.utils"] = nil
+    end)
+
+    it("gives new and reopened sessions mcphub's bridge, even while mcp-hub is starting", function()
+      stub_mcphub("in_progress", bridge)
+      start({ mcphub = { enabled = true } })
       local sid = new_session()
       ask("/mcp")()
-      local expected = ("MCP: mcphub http http://localhost:%d/mcp"):format(port)
-      assert.are.equal(expected, said())
+      assert.are.equal("MCP: mcphub stdio relay", said())
 
       call(function(cb)
         api.load_session(sid, cb)
       end)
       updates = {} -- drop the replayed history
       ask("/mcp")()
-      assert.are.equal(expected, said())
-      server:close()
+      assert.are.equal("MCP: mcphub stdio relay", said())
     end)
 
-    describe("with mcphub's state", function()
-      --- Stands in for mcphub.nvim, reporting `hub` as its state.
-      ---@param hub table
-      local function stub_mcphub(hub)
-        package.loaded["mcphub"] = {
-          get_state = function()
-            return vim.tbl_extend("force", { setup_state = "completed" }, hub)
+    it("starts sessions without MCP when mcphub is too old, not set up, or its bridge fails", function()
+      for _, case in ipairs({
+        { "completed", nil },
+        { "not_started", bridge },
+        {
+          "completed",
+          function()
+            return nil, "no socket"
           end,
-        }
+        },
+      }) do
+        stub_mcphub(case[1], case[2])
+        start({ mcphub = { enabled = true } })
+        new_session()
+        ask("/mcp")()
+        assert.are.equal("MCP: none", said())
       end
-
-      after_each(function()
-        package.loaded["mcphub"] = nil
-      end)
-
-      it("uses the workspace hub's port over the global one", function()
-        local port, server = listen()
-        stub_mcphub({ current_hub = { port = port }, config = { port = 1 } })
-        start({ mcphub = { enabled = true, port = 2, wait_ms = 0 } })
-        new_session()
-        ask("/mcp")()
-        assert.are.equal(("MCP: mcphub http http://localhost:%d/mcp"):format(port), said())
-        server:close()
-      end)
-
-      it("falls back to the configured hub port without a current hub", function()
-        local port, server = listen()
-        stub_mcphub({ current_hub = { port = nil }, config = { port = port } })
-        start({ mcphub = { enabled = true, port = 2, wait_ms = 0 } })
-        new_session()
-        ask("/mcp")()
-        assert.are.equal(("MCP: mcphub http http://localhost:%d/mcp"):format(port), said())
-        server:close()
-      end)
-    end)
-
-    it("starts sessions without MCP when mcp-hub isn't answering", function()
-      local port, server = listen()
-      server:close() -- a port nothing listens on
-      start({ mcphub = { enabled = true, port = port, wait_ms = 0 } })
-      new_session()
-      ask("/mcp")()
-      assert.are.equal("MCP: none", said())
     end)
 
     it("passes nothing when disabled", function()
-      local port, server = listen()
-      start({ mcphub = { enabled = false, port = port } })
+      stub_mcphub("completed", bridge)
+      start({ mcphub = { enabled = false } })
       new_session()
       ask("/mcp")()
       assert.are.equal("MCP: none", said())
-      server:close()
+    end)
+
+    describe("on exit", function()
+      local path, dir, procs
+
+      --- Runs agentic's setup against a hub on `port`, then its exit hook.
+      --- `health` is what the hub answers (nil: nothing). Returns whether the
+      --- hub is still running.
+      ---@param health table?
+      ---@param opts { ready: boolean?, server_url: string? }?
+      local function survives_exit(health, opts)
+        opts = opts or {}
+        local signal
+        local hub = vim.system({ "sleep", "60" }, {}, function(res)
+          signal = res.signal
+        end)
+        procs[#procs + 1] = hub
+        if health then
+          health.server_id = health.server_id or "mcp-hub"
+          health.workspaces = { allActive = { ["4001"] = { pid = hub.pid } } }
+        end
+        vim.fn.writefile({ health and vim.json.encode(health) or "" }, dir .. "/health")
+        local on = {}
+        local st = { setup_state = "not_started", hub_instance = { ready = true }, current_hub = { port = 4001 } }
+        package.loaded["mcphub"] = {
+          get_state = function()
+            return st
+          end,
+          acp_server = bridge,
+          setup = function() end,
+          on = function(event, cb)
+            on[event] = cb
+          end,
+        }
+        package.loaded["agentic.mcp"] = nil
+        pcall(vim.api.nvim_del_augroup_by_name, "AgenticMcp")
+        require("agentic.config").setup({ mcphub = { opts = { cmd = "x", server_url = opts.server_url } } })
+        require("agentic.mcp").setup()
+        if on.servers_updated then
+          on.servers_updated()
+        end
+        if opts.ready == false then
+          -- Moved to another hub since.
+          st.current_hub = { port = 4002 }
+        end
+        pcall(vim.api.nvim_exec_autocmds, "VimLeavePre", { group = "AgenticMcp" })
+        return not vim.wait(200, function()
+          return signal == 15
+        end, 5)
+      end
+
+      before_each(function()
+        path, dir, procs = vim.env.PATH, vim.fn.tempname(), {}
+        vim.fn.mkdir(dir, "p")
+        vim.fn.writefile({ "#!/bin/sh", "cat '" .. dir .. "/health'" }, dir .. "/curl")
+        vim.uv.fs_chmod(dir .. "/curl", 493)
+        vim.env.PATH = dir .. ":" .. path
+      end)
+
+      after_each(function()
+        vim.env.PATH = path
+        pcall(vim.api.nvim_del_augroup_by_name, "AgenticMcp")
+        for _, p in ipairs(procs) do
+          p:kill(9)
+        end
+      end)
+
+      it("stops a hub only this Neovim uses", function()
+        assert.is_false(survives_exit({ activeClients = 1, mcpEndpoint = { activeClients = 0 } }))
+      end)
+
+      it("stops a hub it left for another project's, unless someone is on it", function()
+        assert.is_false(survives_exit({ activeClients = 0, mcpEndpoint = { activeClients = 0 } }, { ready = false }))
+        assert.is_true(survives_exit({ activeClients = 1, mcpEndpoint = { activeClients = 0 } }, { ready = false }))
+      end)
+
+      it("leaves a hub that another editor or MCP client uses", function()
+        assert.is_true(survives_exit({ activeClients = 2, mcpEndpoint = { activeClients = 0 } }))
+        assert.is_true(survives_exit({ activeClients = 1, mcpEndpoint = { activeClients = 1 } }))
+      end)
+
+      it("leaves a hub it can't be sure about, or a remote one", function()
+        assert.is_true(survives_exit(nil))
+        assert.is_true(survives_exit({ activeClients = 1 }))
+        assert.is_true(survives_exit({ server_id = "other", activeClients = 1, mcpEndpoint = { activeClients = 0 } }))
+        assert.is_true(
+          survives_exit({ activeClients = 1, mcpEndpoint = { activeClients = 0 } }, { server_url = "https://hub" })
+        )
+      end)
+    end)
+
+    it("sets mcphub up with project configs on and the bundled mcp-hub when built, under your opts", function()
+      local bin = vim.fn.tempname()
+      package.loaded["mcphub.utils"] = {
+        get_bundled_mcp_path = function()
+          return bin
+        end,
+      }
+      start({ mcphub = { port = 5, wait_ms = 7, opts = { bridge = { servers = { "x" } } } } })
+      local mcp = require("agentic.mcp")
+      local expected = {
+        port = 5,
+        workspace = { enabled = true },
+        bridge = { startup_wait_ms = 7, servers = { "x" } },
+      }
+      assert.are.same(expected, mcp.hub_options())
+      vim.fn.writefile({}, bin)
+      expected.use_bundled_binary = true
+      assert.are.same(expected, mcp.hub_options())
     end)
   end)
 

@@ -545,12 +545,6 @@ end
 -- Sessions
 -- ---------------------------------------------------------------------------
 
---- The MCP servers to pass to a session (mcphub's endpoint, when it answers).
----@param cb fun(servers: table[])
-local function mcp_servers(cb)
-  require("agentic.mcp").servers(M.can("mcpCapabilities.http"), cb)
-end
-
 ---@param id string
 ---@param res table
 local function remember_session(id, res)
@@ -564,27 +558,26 @@ end
 --- picked for this provider.
 ---@param cb fun(result: { sessionId: string }?, err: Agentic.acp.Error?)
 function M.new_session(cb)
-  mcp_servers(function(servers)
-    request_authed("session/new", { cwd = S.root, mcpServers = servers }, function(res, err)
-      if err then
-        return cb(nil, { message = "Failed to create a session: " .. tostring(err.message) })
-      end
-      local id = res.sessionId
-      remember_session(id, res)
-      S.active = id
+  local servers = require("agentic.mcp").servers()
+  request_authed("session/new", { cwd = S.root, mcpServers = servers }, function(res, err)
+    if err then
+      return cb(nil, { message = "Failed to create a session: " .. tostring(err.message) })
+    end
+    local id = res.sessionId
+    remember_session(id, res)
+    S.active = id
 
-      local model = S.provider and read_defaults()[S.provider]
-      local op = model and (find_option(id, "model") or find_option(id, "model_config"))
-      local offered = false
-      for _, choice in ipairs(op and M.view({ op })[1].options or {}) do
-        offered = offered or choice.value == model
-      end
-      if not op or not offered or op.currentValue == model then
-        return cb({ sessionId = id })
-      end
-      M.set_config_option(id, op.id, model, function()
-        cb({ sessionId = id })
-      end)
+    local model = S.provider and read_defaults()[S.provider]
+    local op = model and (find_option(id, "model") or find_option(id, "model_config"))
+    local offered = false
+    for _, choice in ipairs(op and M.view({ op })[1].options or {}) do
+      offered = offered or choice.value == model
+    end
+    if not op or not offered or op.currentValue == model then
+      return cb({ sessionId = id })
+    end
+    M.set_config_option(id, op.id, model, function()
+      cb({ sessionId = id })
     end)
   end)
 end
@@ -602,17 +595,16 @@ function M.open_session(how, id, cb)
   local previous = S.active
   S.active = id
   S.sessions[id] = S.sessions[id] or {}
-  mcp_servers(function(servers)
-    request_authed("session/" .. how, { sessionId = id, cwd = S.root, mcpServers = servers }, function(res, err)
-      if err then
-        if S.active == id then
-          S.active = previous
-        end
-        return cb(nil, { message = string.format("The agent could not %s the session: %s", how, tostring(err.message)) })
+  local servers = require("agentic.mcp").servers()
+  request_authed("session/" .. how, { sessionId = id, cwd = S.root, mcpServers = servers }, function(res, err)
+    if err then
+      if S.active == id then
+        S.active = previous
       end
-      remember_session(id, res)
-      cb({ success = true, sessionId = id })
-    end)
+      return cb(nil, { message = string.format("The agent could not %s the session: %s", how, tostring(err.message)) })
+    end
+    remember_session(id, res)
+    cb({ success = true, sessionId = id })
   end)
 end
 

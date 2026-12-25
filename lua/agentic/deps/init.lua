@@ -1,32 +1,6 @@
 -- Completion, snippets, autopairs and Copilot NES are editor preferences and
 -- belong to the user's config (e.g. nvimine). Only agentic's own needs live here.
 
---- Installs mcp-hub into mcphub's bundled dir with bun (upstream's
---- `bundled_build.lua` uses npm). Produces
---- `bundled/mcp-hub/node_modules/.bin/mcp-hub`, the path mcphub's
---- `use_bundled_binary` looks for.
----@param plugin { dir: string }
-local function build_mcp_hub(plugin)
-  local defaults = require("agentic.config").defaults().mcphub or {}
-  local runner = defaults.runner or "bun"
-  if vim.fn.executable(runner) ~= 1 then
-    error("agentic: `" .. runner .. "` is needed to build mcp-hub")
-  end
-  local dir = vim.fs.joinpath(plugin.dir, "bundled", "mcp-hub")
-  vim.fn.delete(dir, "rf")
-  vim.fn.mkdir(dir, "p")
-  for _, cmd in ipairs({
-    { runner, "init", "-y" },
-    { runner, "add", "mcp-hub@" .. (defaults.mcp_hub_version or "4.2.1") },
-  }) do
-    -- lazy.nvim runs build steps in its own task; waiting here is expected.
-    local res = vim.system(cmd, { cwd = dir, text = true }):wait()
-    if res.code ~= 0 then
-      error(("agentic: `%s` failed: %s"):format(table.concat(cmd, " "), res.stderr))
-    end
-  end
-end
-
 return {
   {
     -- Powers the Agentic context pickers and prompts.
@@ -39,9 +13,11 @@ return {
     -- MCP for every agent (see `mcphub` in the config). No `opts`/`config`:
     -- agentic's setup() calls mcphub's setup().
     "ravitemer/mcphub.nvim",
+    -- 7.2 has the bridge. A new major can change how agents connect.
+    version = "^7.2.3",
     lazy = true,
-    dependencies = { "nvim-lua/plenary.nvim" },
-    build = build_mcp_hub,
+    -- Installs the mcp-hub version this mcphub needs, with npm.
+    build = "bundled_build.lua",
   },
 
   -- -------------------------------------------------------------------------
