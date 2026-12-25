@@ -290,7 +290,9 @@ agent's skill creator made while you worked in a project:
   it and every other agent gets it;
 - skills in a collection listed in `skills.sources`, such as a cloned repo's
   `skills/` directory (`sources = { "~/src/my-skills/skills" }`): adopting one
-  links it into the shared directory, so it follows changes to the collection;
+  links it into the shared directory, so it follows changes to the collection.
+  Skills grouped in subdirectories (`skills/engineering/tdd`) are found too,
+  up to five levels down;
 - skills in the current repo (`skills.project_dirs`: `.claude/skills`,
   `.codex/skills`, `.gemini/skills`, `.github/skills`, `.opencode/skills`,
   `.agentic/skills`): you choose to copy it (the repo keeps its own) or move

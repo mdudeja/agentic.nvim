@@ -465,7 +465,8 @@ shows the state; `skills.link = false` turns the linking off.
   shared directory already has is never overwritten.
 - `skills.sources` lists skill collections, such as a cloned repo's `skills/`
   directory: `sources = { "~/src/my-skills/skills" }`. `adopt` offers their
-  skills too, and links the ones you pick instead of copying them, so they
+  skills too, including ones grouped in subdirectories
+  (`skills/engineering/tdd`), and links the ones you pick instead of copying them, so they
   follow changes to the collection. Nothing is linked until you pick it.
 
 **Secrets.** A provider's `env` value can be a command instead of a string.

@@ -134,6 +134,37 @@ describe("skills: new and adopt", function()
     assert.is_true(candidate("collected").taken)
   end)
 
+  it("finds skills nested in a collection, but not inside a skill or a skipped directory", function()
+    local col = home .. "/collection"
+    skill(col .. "/engineering/tdd", "One level down")
+    skill(col .. "/engineering/lua/plugins", "Two levels down")
+    skill(col .. "/writing/tdd", "Same name, other category")
+    skill(col .. "/engineering/tdd/examples/inner", "Part of a skill")
+    skill(col .. "/node_modules/pkg/dep", "A dependency")
+    skill(col .. "/.git/hidden", "Hidden")
+    vim.uv.fs_symlink(col, col .. "/engineering/loop")
+    -- Overlapping collections offer a skill once.
+    require("agentic.config").options.skills.sources = { col, col .. "/engineering" }
+
+    local paths = {}
+    for _, c in ipairs(skills.candidates(repo)) do
+      if c.source == "collection" then
+        paths[#paths + 1] = c.path
+        assert.are.equal(vim.fn.fnamemodify(vim.fs.dirname(c.path), ":~"), c.where)
+      end
+    end
+    assert.are.same({
+      col .. "/collected",
+      col .. "/engineering/lua/plugins",
+      col .. "/engineering/tdd",
+      col .. "/writing/tdd",
+    }, paths)
+
+    assert.is_true(skills.adopt(candidate("tdd")))
+    assert.are.equal(col .. "/engineering/tdd", vim.uv.fs_readlink(home .. "/canon/tdd"))
+    assert.is_true(candidate("tdd").taken)
+  end)
+
   it("offers a repo directory that is also a collection only as a collection", function()
     require("agentic.config").options.skills.sources = { repo .. "/.claude/skills" }
     local found = vim.tbl_filter(function(c)

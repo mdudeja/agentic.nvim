@@ -63,9 +63,17 @@ function M.dir()
   return expand(options().dir)
 end
 
+--- How many levels below a collection a skill can be (`<category>/<group>/<skill>`...).
+local COLLECTION_DEPTH = 5
+
+--- The skills in `dir`, down to `depth` levels (default 1: its direct
+--- children). Doesn't look inside a skill, a hidden directory, `node_modules`
+--- or a symlink.
 ---@param dir string
+---@param depth integer?
 ---@return Agentic.skills.skill[]
-local function scan(dir)
+local function scan(dir, depth)
+  depth = depth or 1
   local out = {}
   if vim.fn.isdirectory(dir) == 0 then
     return out
@@ -79,10 +87,15 @@ local function scan(dir)
         description = description or line:match("^description:%s*(.+)$")
       end
       out[#out + 1] = { name = name, description = description, path = path }
+    elseif depth > 1 and kind == "directory" and name ~= "node_modules" and not vim.startswith(name, ".") then
+      vim.list_extend(out, scan(path, depth - 1))
     end
   end
   table.sort(out, function(a, b)
-    return a.name < b.name
+    if a.name ~= b.name then
+      return a.name < b.name
+    end
+    return a.path < b.path
   end)
   return out
 end
@@ -234,12 +247,12 @@ end
 ---@field path string -- the skill's directory
 ---@field description string?
 ---@field source "agent"|"repo"|"collection"
----@field where string -- the provider, the directory relative to the repo, or the collection's directory
+---@field where string -- the provider, the directory relative to the repo, or the directory in the collection holding the skill
 ---@field taken boolean -- the shared directory already has a skill with this name
 
 --- Skills that aren't in the shared directory: real directories in an
 --- agent's own skills directory, skills in the configured collections
---- (`skills.sources`), and skills in the repo's agent directories.
+--- (`skills.sources`, at any level down to COLLECTION_DEPTH), and skills in the repo's agent directories.
 ---@param root string the repository (or workspace) root
 ---@return Agentic.skills.candidate[]
 function M.candidates(root)
@@ -266,25 +279,27 @@ function M.candidates(root)
   for _, t in ipairs(targets()) do
     add(scan(t.dir), "agent", t.id)
   end
-  local is_source = {}
+  local collected = {} -- by path: collections can overlap each other and the repo's directories
   for _, source in ipairs(options().sources or {}) do
-    local dir = expand(source)
-    if not is_source[dir] then
-      is_source[dir] = true
-      add(scan(dir), "collection", vim.fn.fnamemodify(dir, ":~"))
+    for _, s in ipairs(scan(expand(source), COLLECTION_DEPTH)) do
+      if not collected[s.path] then
+        collected[s.path] = true
+        add({ s }, "collection", vim.fn.fnamemodify(vim.fs.dirname(s.path), ":~"))
+      end
     end
   end
   root = vim.fs.normalize(root):gsub("/$", "")
   for _, rel in ipairs(options().project_dirs or {}) do
     local dir = vim.fs.joinpath(root, rel)
     -- A repo dir that is an agent's global dir (the repo is $HOME) isn't the repo's.
-    -- Nor is one already offered as a collection.
-    local is_global = is_source[dir] or false
+    local is_global = false
     for _, t in ipairs(targets()) do
       is_global = is_global or t.dir == dir
     end
     if not is_global then
-      add(scan(dir), "repo", rel)
+      add(vim.tbl_filter(function(s)
+        return not collected[s.path]
+      end, scan(dir)), "repo", rel)
     end
   end
   return out
