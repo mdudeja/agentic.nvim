@@ -307,7 +307,7 @@ end
 
 local turns_since_prune = 0
 
---- Snapshots the working tree before a turn (when checkpoints are on and the
+--- Snapshots every checkout's working tree before a turn (when checkpoints are on and the
 --- workspace is a git repository), then calls `cb`, also when it failed.
 ---@param session_id string
 ---@param prompt string
@@ -323,8 +323,8 @@ function M._checkpoint_turn(session_id, prompt, cb)
       return cb()
     end
     local ok, err = pcall(function()
-      local sha = checkpoints.snapshot(here, { session_id = session_id, kind = "turn", prompt = prompt })
-      require("agentic.ui.log").debug("Saved checkpoint " .. sha:sub(1, 8))
+      local sha = checkpoints.snapshot_turn(here, { session_id = session_id, prompt = prompt })
+      require("agentic.ui.log").debug("Saved checkpoint " .. (sha or "(none)"):sub(1, 8))
       turns_since_prune = turns_since_prune + 1
       if turns_since_prune >= checkpoints.options().prune_every then
         turns_since_prune = 0
@@ -517,13 +517,55 @@ local function with_checkpoints(cb, fn)
   end)
 end
 
---- Turn checkpoints, newest first. `enabled` is false when checkpoints are
---- off or the workspace isn't a git repository (`reason` says which).
+--- A checkout as the UI needs it. `workspace` is the folder in it that
+--- corresponds to the configured root, which may be below the repository's.
+---@class Agentic.api.checkout
+---@field root string its top folder
+---@field workspace string
+---@field name string
+---@field current boolean whether the configured root is in it
+
+---@param checkpoints Agentic.acp.checkpoints
+---@param here string
+---@param checkout Agentic.acp.Checkout
+---@return Agentic.api.checkout
+local function describe(checkpoints, here, checkout)
+  local top = checkpoints.toplevel(here) --[[@as string]]
+  local path = (vim.uv.fs_realpath(here) or here):gsub("/+$", "")
+  local below = vim.startswith(path, top .. "/") and path:sub(#top + 1) or ""
+  local workspace = checkout.path .. below
+  return {
+    root = checkout.path,
+    workspace = vim.fn.isdirectory(workspace) == 1 and workspace or checkout.path,
+    name = checkout.name,
+    current = checkout.path == top,
+  }
+end
+
+--- The checkouts of the workspace's repository: the main one and its git
+--- worktrees. Empty outside a git repository.
+---@param cb? fun(result: table?, err: table?) `{ checkouts: Agentic.api.checkout[] }`
+function M.checkouts(cb)
+  with_checkpoints(cb, function(checkpoints, here)
+    local list = checkpoints.toplevel(here) and checkpoints.checkouts(here) or {}
+    return {
+      checkouts = vim.tbl_map(function(c)
+        return describe(checkpoints, here, c)
+      end, list),
+    }
+  end)
+end
+
+--- One checkout's checkpoints, newest first. `enabled` is false when
+--- checkpoints are off or the workspace isn't a git repository (`reason` says
+--- which).
 ---@param session_id string?
 ---@param limit integer?
 ---@param cb? fun(result: table?, err: table?)
-function M.list_checkpoints(session_id, limit, cb)
+---@param checkout string? its folder (default: the workspace's)
+function M.list_checkpoints(session_id, limit, cb, checkout)
   with_checkpoints(cb, function(checkpoints, here)
+    here = checkout or here
     if not checkpoints.options().enabled then
       return { enabled = false, reason = "Checkpoints are off (`checkpoints.enabled`)", checkpoints = {} }
     end
@@ -536,13 +578,46 @@ function M.list_checkpoints(session_id, limit, cb)
   end)
 end
 
---- The files that differ between checkpoint `sha` and the working tree.
+--- The checkout checkpoint `sha` is of. `alone` is true when the repository
+--- has no other; `unlabelled` when the checkpoint predates worktree support, so
+--- its checkout is assumed to be the main one.
 ---@param sha string
----@param cb? fun(result: table?, err: table?)
+---@param cb? fun(result: table?, err: table?) an `Agentic.api.checkout` with those fields
+function M.checkpoint_checkout(sha, cb)
+  with_checkpoints(cb, function(checkpoints, here)
+    local owner, c = checkpoints.owner(here, sha)
+    return vim.tbl_extend("error", describe(checkpoints, here, owner), {
+      alone = #checkpoints.checkouts(here) == 1,
+      unlabelled = c.worktree == nil,
+    })
+  end)
+end
+
+--- The files that differ between checkpoint `sha` and its checkout's working
+--- tree.
+---@param sha string
+---@param cb? fun(result: table?, err: table?) `files`, and the fields of `Agentic.api.checkout`
 function M.checkpoint_changes(sha, cb)
   with_checkpoints(cb, function(checkpoints, here)
-    local files = checkpoints.changes(here, sha)
-    return { root = checkpoints.toplevel(here), files = files }
+    local owner = checkpoints.owner(here, sha)
+    return vim.tbl_extend("error", describe(checkpoints, here, owner), { files = checkpoints.changes(owner.path, sha) })
+  end)
+end
+
+--- What changed since the turn checkpoint `sha` was taken for, in every
+--- checkout that did.
+---@param sha string
+---@param cb? fun(result: table?, err: table?) `changed`: `Agentic.api.checkout`s with `sha` and `files`
+function M.turn_changes(sha, cb)
+  with_checkpoints(cb, function(checkpoints, here)
+    local changed = {}
+    for _, t in ipairs(checkpoints.turn_changes(here, sha)) do
+      if #t.files > 0 then
+        changed[#changed + 1] =
+          vim.tbl_extend("error", describe(checkpoints, here, t.checkout), { sha = t.sha, files = t.files })
+      end
+    end
+    return { changed = changed }
   end)
 end
 
@@ -556,8 +631,8 @@ function M.checkpoint_file(sha, path, cb)
   end)
 end
 
---- Restores the working tree (or `paths`) to checkpoint `sha`, after
---- recording a backup checkpoint. Refused while a turn runs.
+--- Restores checkpoint `sha`'s checkout (or `paths` in it), after recording a
+--- backup checkpoint. Refused while a turn runs.
 ---@param sha string
 ---@param paths string[]?
 ---@param cb? fun(result: table?, err: table?)
@@ -567,7 +642,8 @@ function M.restore_checkpoint(sha, paths, cb)
   end
   local session_id = state.get().session_id
   with_checkpoints(cb, function(checkpoints, here)
-    return checkpoints.restore(here, sha, { paths = paths, session_id = session_id })
+    local owner = checkpoints.owner(here, sha)
+    return checkpoints.restore(owner.path, sha, { paths = paths, session_id = session_id })
   end)
 end
 

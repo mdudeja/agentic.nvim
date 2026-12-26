@@ -1,7 +1,8 @@
 --- `:AgenticChanges`: what changed since a revision (default: the latest
 --- turn's checkpoint), as `agentic-indexer changes` reports it. The files are
 --- in reading order, each before the files that use it, with the declarations
---- that changed and the tests to run.
+--- that changed and the tests to run. In a repository with git worktrees it
+--- is about the checkout the latest turn changed.
 ---
 --- The list is a split that stays open while files are read from it:
 ---
@@ -355,7 +356,7 @@ local function set_keys(st)
   end, "Previous file")
   map("<Tab>", function()
     local other = st.direction == "entry-first" and "dependencies-first" or "entry-first"
-    M.show(st.rev, st.title, other)
+    M.show(st.rev, st.title, other, st.root)
   end, "Flip the reading order")
   map("<C-q>", function()
     local items = M.quickfix_items(st.report, st.root)
@@ -368,7 +369,7 @@ local function set_keys(st)
     vim.cmd("botright copen")
   end, "Send to the quickfix list")
   map("<C-l>", function()
-    M.show(st.rev, st.title, st.direction)
+    M.show(st.rev, st.title, st.direction, st.root)
   end, "Reload")
   map("q", function()
     vim.api.nvim_win_close(st.win, true)
@@ -408,11 +409,13 @@ end
 ---@param rev string
 ---@param title string? how the revision is named in the list
 ---@param direction ("dependencies-first"|"entry-first")?
-function M.show(rev, title, direction)
+---@param root string? default: the workspace
+function M.show(rev, title, direction, root)
   direction = direction or indexer.options().direction or "dependencies-first"
   request = request + 1
-  local id, root = request, config.root()
-  indexer.changes(rev, direction, function(report, err)
+  local id = request
+  root = root or config.root()
+  indexer.changes(rev, direction, root, function(report, err)
     if id ~= request then
       return
     end
@@ -440,21 +443,50 @@ end
 
 --- Shows the changes since `rev`; without one, since the latest turn's
 --- checkpoint, or uncommitted changes when there is none.
+---
+--- In a repository with git worktrees, the checkout shown is the one the
+--- latest turn changed. When there are several, or a `rev` is given and the
+--- turn changed none, it asks.
 ---@param rev string?
 function M.open(rev)
-  if rev then
-    return M.show(rev)
-  end
   local checkpoints = require("agentic.checkpoints")
-  checkpoints.list(20, function(list)
-    local turn = vim.iter(list or {}):find(function(c) ---@param c Agentic.checkpoint
-      return c.kind == "turn"
-    end)
-    if not turn then
-      return M.show("HEAD", "HEAD (uncommitted)")
+  checkpoints.latest_changes(function(turn, changed)
+    ---@param c Agentic.api.checkout?
+    local function show(c, since, title)
+      local place = c and checkpoints.place(c) or ""
+      M.show(since, title .. place, nil, c and not c.current and c.workspace or nil)
     end
-    local prompt = turn.prompt ~= "" and (' "%s"'):format(turn.prompt) or ""
-    M.show(turn.sha, ("the turn%s (%s)"):format(prompt, checkpoints.short(turn.sha)))
+    if turn and not rev then
+      local prompt = turn.prompt ~= "" and (' "%s"'):format(turn.prompt) or ""
+      local title = ("the turn%s (%s)"):format(prompt, checkpoints.short(turn.sha))
+      if #changed == 0 then
+        return show(nil, turn.sha, title)
+      end
+      return checkpoints.choose(
+        changed,
+        "Changes in which checkout?",
+        function(c) ---@param c Agentic.checkpoint.changed
+          show(c, c.sha, title)
+        end
+      )
+    end
+
+    local since, title = rev or "HEAD", rev or "HEAD (uncommitted)"
+    if #changed > 0 then
+      checkpoints.choose(changed, "Changes in which checkout?", function(c)
+        show(c, since, title)
+      end)
+      return
+    end
+    require("agentic.rpc.api").checkouts(function(result)
+      local checkouts = result and result.checkouts or {}
+      if #checkouts <= 1 then
+        return show(nil, since, title)
+      end
+      checkpoints.choose(checkouts, "Changes in which checkout?", function(c)
+        show(c, since, title)
+      end)
+    end)
   end)
 end
 

@@ -144,7 +144,7 @@ local defaults = {
     enabled = true,
     ref = "refs/agentic/checkpoints",
     exclude = { ":(exclude,glob)**/.agentic/**" },
-    keep = 200, -- newest kept; older ones are pruned every `prune_every` turns
+    keep = 200, -- newest kept for each checkout; older ones are pruned every `prune_every` turns
     prune_every = 20,
     identity = { name = "agentic", email = "agentic@localhost" },
     title_max = 72,

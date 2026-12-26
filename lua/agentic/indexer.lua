@@ -55,8 +55,9 @@ end
 --- What changed since `rev`, with the files in reading order.
 ---@param rev string
 ---@param direction "dependencies-first"|"entry-first"
+---@param root string the workspace, or the same folder in another git worktree
 ---@param cb fun(report: Agentic.indexer.changes?, err: string?)
-function M.changes(rev, direction, cb)
+function M.changes(rev, direction, root, cb)
   local opts = M.options()
   local cmd = vim.list_extend({}, M.command())
   if vim.fn.executable(cmd[1]) ~= 1 then
@@ -64,7 +65,6 @@ function M.changes(rev, direction, cb)
       .. "`%s` not found on PATH (set `indexer.cmd` if it is elsewhere)"
     return cb(nil, message:format(cmd[1]))
   end
-  local root = config.root()
   vim.list_extend(cmd, {
     "changes",
     "--since=" .. rev,

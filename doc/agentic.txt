@@ -200,8 +200,8 @@ Before each of your turns, in a git repository, a checkpoint snapshots the
 whole working tree: tracked files plus untracked files that aren't ignored. It
 is a commit in the reflog of `refs/agentic/checkpoints`, so your index, stash
 and branches aren't touched, and the prompt is sent once it's taken. The
-newest 200 are kept (`checkpoints.keep`). `checkpoints = false` turns them
-off; if a snapshot fails, the turn goes ahead without one.
+newest 200 of each checkout are kept (`checkpoints.keep`). `checkpoints =
+false` turns them off; if a snapshot fails, the turn goes ahead without one.
 
 Review                                                        *agentic-review*
     When a turn changes files, the transcript ends the turn with
@@ -215,6 +215,18 @@ Rollback                                                    *agentic-rollback*
     workspace to how it was before that turn; files created since are deleted.
     A backup checkpoint is recorded first and shows in the same picker, so a
     rollback can be undone. A rollback is refused while a turn runs.
+
+Git worktrees                                              *agentic-worktrees*
+    Each turn snapshots every checkout of the repository: the main one and its
+    git worktrees. The transcript gets a review line for each that changed
+    (`2 files changed (+4/-2) in feat/x`). |:AgenticReview|, |:AgenticChanges|
+    and `<CR>` on a `## You` header go to the checkout that changed, and ask
+    when there are several; |:AgenticCheckpoints| always asks. A rollback names
+    the checkout it changes, and a checkpoint is only ever restored into the
+    checkout it was taken of. A worktree added during a turn is compared with
+    the commit it was added at; rolling it back restores its files, but its
+    commits stay. Changes others make in a worktree while a turn runs show up
+    under that turn too.
 
 Keys in the review window:                               *agentic-review-keys*
 

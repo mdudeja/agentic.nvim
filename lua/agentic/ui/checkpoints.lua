@@ -1,6 +1,7 @@
 --- Picker over the session's turn checkpoints: `<CR>` rolls the workspace
 --- back to one (after confirming), `<C-r>` reviews what changed since it.
---- Rollbacks record a backup checkpoint, listed here too, to undo them.
+--- Rollbacks record a backup checkpoint, listed here too, to undo them. In a
+--- repository with git worktrees it first asks for the checkout.
 ---@class Agentic.ui.checkpoints
 local M = {}
 
@@ -59,14 +60,15 @@ local function review(c)
 end
 
 ---@param list Agentic.checkpoint[]
-local function open_snacks(Snacks, list)
+---@param title string
+local function open_snacks(Snacks, list, title)
   local items = {}
   for _, c in ipairs(list) do
     items[#items + 1] = { text = M.label(c), checkpoint = c }
   end
 
   Snacks.picker({
-    title = "Agentic checkpoints",
+    title = title,
     items = items,
     format = function(item)
       local c = item.checkpoint
@@ -118,8 +120,9 @@ local function open_snacks(Snacks, list)
 end
 
 ---@param list Agentic.checkpoint[]
-local function open_select(list)
-  util.select(list, { prompt = "Agentic checkpoints", format_item = M.label }, function(c)
+---@param title string
+local function open_select(list, title)
+  util.select(list, { prompt = title, format_item = M.label }, function(c)
     if not c then
       return
     end
@@ -133,24 +136,40 @@ local function open_select(list)
   end)
 end
 
---- Opens the checkpoint picker for the current session.
-function M.open()
-  previews = {}
+--- Opens the picker over one checkout's checkpoints.
+---@param checkout Agentic.api.checkout? default: the workspace's
+local function open_checkout(checkout)
+  local place = checkout and checkpoints.place(checkout) or ""
   checkpoints.list(nil, function(list)
     if not list then
       util.notify("turnCheckpoint is not enabled on the server", vim.log.levels.WARN)
       return
     end
     if #list == 0 then
-      util.notify("No checkpoints yet in this session", vim.log.levels.WARN)
+      util.notify("No checkpoints yet in this session" .. place, vim.log.levels.WARN)
       return
     end
+    local title = "Agentic checkpoints" .. place
     local ok, Snacks = pcall(require, "snacks")
     if ok and Snacks and Snacks.picker then
-      open_snacks(Snacks, list)
+      open_snacks(Snacks, list, title)
     else
-      open_select(list)
+      open_select(list, title)
     end
+  end, checkout and checkout.root)
+end
+
+--- Opens the checkpoint picker for the current session.
+function M.open()
+  previews = {}
+  api.checkouts(function(result)
+    local checkouts = result and result.checkouts or {}
+    if #checkouts <= 1 then
+      return open_checkout()
+    end
+    checkpoints.with_changes(checkouts, function(list)
+      checkpoints.choose(list, "Checkpoints of which checkout?", open_checkout)
+    end)
   end)
 end
 

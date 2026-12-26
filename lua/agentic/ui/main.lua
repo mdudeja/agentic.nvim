@@ -114,7 +114,7 @@ function M.activate()
     return
   end
   if target and target.checkpoint then
-    require("agentic.checkpoints").rollback(target.checkpoint)
+    require("agentic.checkpoints").rollback_turn(target.checkpoint)
     return
   end
   M.open_under_cursor()

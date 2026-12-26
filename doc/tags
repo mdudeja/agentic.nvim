@@ -55,5 +55,6 @@ agentic-slash-commands	agentic.txt	/*agentic-slash-commands*
 agentic-stats	agentic.txt	/*agentic-stats*
 agentic-terminal	agentic.txt	/*agentic-terminal*
 agentic-usage	agentic.txt	/*agentic-usage*
+agentic-worktrees	agentic.txt	/*agentic-worktrees*
 agentic.setup()	agentic.txt	/*agentic.setup()*
 agentic.txt	agentic.txt	/*agentic.txt*

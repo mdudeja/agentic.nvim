@@ -37,7 +37,7 @@ describe("review", function()
         if vim.fn.filereadable(root .. "/new.txt") == 1 then
           files[#files + 1] = { path = "new.txt", status = "added", added = 1, removed = 0, binary = false }
         end
-        cb({ success = true, root = root, files = files })
+        cb({ success = true, root = root, name = "main", current = true, files = files })
       end,
       checkpoint_file = function(_, path, cb)
         cb({ success = true, content = path == "a.txt" and BASE or vim.NIL, binary = false })
@@ -172,5 +172,126 @@ describe("review", function()
     assert.are.same({ "ONE", "TWO", "three", "four" }, vim.api.nvim_buf_get_lines(buf, 0, -1, false))
     assert.are.same({ "one", "TWO", "three", "four", "five" }, vim.fn.readfile(root .. "/a.txt"))
     vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  describe("moving on after a hunk", function()
+    --- Three files of 40 lines, each changed at the given lines.
+    local function open_three(at, change)
+      local base = {}
+      for i = 1, 40 do
+        base[i] = "line " .. i
+      end
+      local api = package.loaded["agentic.rpc.api"]
+      local files = {}
+      for _, name in ipairs({ "x.txt", "y.txt", "z.txt" }) do
+        local now = vim.deepcopy(base)
+        for k = #at, 1, -1 do
+          change(now, at[k], name)
+        end
+        vim.fn.writefile(now, root .. "/" .. name)
+        files[#files + 1] = { path = name, status = "modified", added = 0, removed = 0, binary = false }
+      end
+      api.checkpoint_changes = function(_, cb)
+        cb({ success = true, root = root, name = "main", current = true, files = files })
+      end
+      api.checkpoint_file = function(_, _, cb)
+        cb({ success = true, content = table.concat(base, "\n") .. "\n", binary = false })
+      end
+      review.open("sha1")
+    end
+
+    local function press(keys)
+      vim.api.nvim_feedkeys(vim.keycode(keys), "x", false)
+    end
+
+    --- The file and hunk header the cursor is on.
+    local function where()
+      local row = vim.api.nvim_win_get_cursor(0)[1]
+      local lines = review_lines()
+      for i = row, 1, -1 do
+        local name = lines[i]:match("^diff (%S+)")
+        if name then
+          return name .. " " .. lines[row]
+        end
+      end
+      return lines[row]
+    end
+
+    local function replace(now, i, name)
+      now[i] = name .. " " .. i
+    end
+
+    for _, key in ipairs({ "a", "r" }) do
+      for _, view in ipairs({ "whole files", "hunks only" }) do
+        it(("visits every hunk in order with %s (%s)"):format(key, view), function()
+          open_three({ 2, 20, 39 }, replace)
+          if view == "hunks only" then
+            press("<Tab>")
+          end
+          local seen = {}
+          for _ = 1, 9 do
+            seen[#seen + 1] = where()
+            press(key)
+          end
+          local want = {}
+          for _, name in ipairs({ "x.txt", "y.txt", "z.txt" }) do
+            for _, i in ipairs({ 2, 20, 39 }) do
+              want[#want + 1] = ("%s @@ -%d +%d,1 @@"):format(name, i, i)
+            end
+          end
+          assert.are.same(want, seen)
+          assert.is_true(vim.tbl_contains(review_lines(), "Nothing left to review."))
+        end)
+      end
+    end
+
+    it("goes to the next hunk from the last line of a long one", function()
+      open_three({ 2, 20 }, function(now, i, name)
+        for _ = 1, 10 do
+          table.remove(now, i)
+        end
+        table.insert(now, i, name .. i)
+      end)
+      press("9jjj")
+      assert.are.equal("x.txt +x.txt2", where())
+      press("a")
+      assert.are.equal("x.txt @@ -11 +11,1 @@", where())
+    end)
+
+    it("goes to the next file after accepting a whole one", function()
+      open_three({ 2, 20, 39 }, replace)
+      press("]h")
+      press("A")
+      assert.are.equal("y.txt @@ -2 +2,1 @@", where())
+      press("[f")
+      press("A")
+      assert.are.equal("z.txt @@ -2 +2,1 @@", where())
+    end)
+
+    it("stays on its hunk when the review is redrawn or reloaded", function()
+      open_three({ 2, 20, 39 }, replace)
+      press("]hj")
+      assert.are.equal("x.txt -line 20", where())
+      review.refresh()
+      assert.are.equal("x.txt -line 20", where())
+      press("<C-l>")
+      assert.are.equal("x.txt -line 20", where())
+    end)
+
+    it("accepts only the hunk under the cursor when others are identical", function()
+      open_three({ 2, 20, 38 }, function(now, i)
+        table.insert(now, i, "same")
+      end)
+      press("]h")
+      press("a")
+      assert.are.equal("x.txt @@ -40 +40,1 @@", where())
+      press("[h")
+      assert.are.equal("x.txt @@ -2 +2,1 @@", where())
+      -- Rejecting one doesn't bring back or hide the others.
+      press("r")
+      assert.are.equal("x.txt @@ -39 +39,1 @@", where())
+      press("[h")
+      assert.are.equal("x.txt @@ -39 +39,1 @@", where())
+    end)
   end)
 end)

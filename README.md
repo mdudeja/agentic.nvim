@@ -209,8 +209,8 @@ Before each of your turns, in a git repository, a checkpoint snapshots the
 whole working tree into git: tracked files, plus untracked files that aren't
 ignored. It's a commit in the reflog of `refs/agentic/checkpoints`, so it
 doesn't touch your index, stash or branches, and the prompt is sent once it's
-taken. The newest 200 are kept (`checkpoints.keep`); `checkpoints = false`
-turns them off. Two things build on these checkpoints:
+taken. The newest 200 of each checkout are kept (`checkpoints.keep`);
+`checkpoints = false` turns them off. Two things build on these checkpoints:
 
 - **Review.** When a turn changes files, the transcript ends the turn with
   `N files changed (+a/-r) — <CR> to review`. That covers every change made
@@ -222,6 +222,24 @@ turns them off. Two things build on these checkpoints:
   (`<leader>aD`), restores the workspace to how it was before that turn.
   Files created since are deleted. A backup checkpoint is recorded first,
   and it appears in the same picker, so a rollback can be undone.
+
+#### Git worktrees
+
+An agent may work in a git worktree while Neovim is open in the main checkout,
+so each turn snapshots every checkout of the repository.
+
+- The transcript gets a review line for each checkout that changed, such as
+  `2 files changed (+4/-2) in feat/x`.
+- `:AgenticReview`, `:AgenticChanges` and `<CR>` on a `## You` header go to the
+  checkout that changed, and ask when there are several. `:AgenticCheckpoints`
+  always asks which checkout's list to open.
+- A rollback names the checkout it is about to change, and a checkpoint is only
+  ever restored into the checkout it was taken of.
+- A worktree added during a turn is compared with the commit it was added at.
+  Rolling it back restores its files; commits stay on its branch.
+
+Changes made in another worktree while a turn runs, by you or another agent,
+show up under that turn too: only their place is known, not their author.
 
 Keys in the review window:
 
@@ -265,7 +283,8 @@ you read:
 
 It needs the `agentic-indexer` CLI on your `PATH` (or `indexer.cmd`) and an
 initialised workspace (`agentic-indexer init`). Files are read from disk, so
-save your own edits first.
+save your own edits first. In a git worktree the main checkout's setup is
+used, so it needs no `agentic-indexer init`.
 
 ### Commands
 

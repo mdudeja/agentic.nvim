@@ -2,7 +2,7 @@
 -- canned report.
 
 describe("changes", function()
-  local changes, root, notified, notify, checkpoints
+  local changes, root, notified, notify, checkpoints, changed, checkouts
   local args_file
 
   local function file(path, extra)
@@ -70,10 +70,16 @@ describe("changes", function()
     vim.fn.writefile({ "", "local new", "" }, root .. "/a.lua")
     vim.fn.writefile({ "use(new)" }, root .. "/b.lua")
 
-    checkpoints = {}
+    checkpoints, changed, checkouts = {}, {}, {}
     package.loaded["agentic.rpc.api"] = {
       list_checkpoints = function(_, _, cb)
         cb({ enabled = true, root = root, checkpoints = checkpoints })
+      end,
+      turn_changes = function(_, cb)
+        cb({ changed = changed })
+      end,
+      checkouts = function(cb)
+        cb({ checkouts = checkouts })
       end,
     }
     require("agentic.config").setup({ root = root, indexer = { cmd = { root .. "/indexer" } } })
@@ -153,6 +159,52 @@ describe("changes", function()
       return vim.fn.getline(1):find("since main", 1, true) ~= nil
     end)
     assert.is_true(vim.tbl_contains(vim.fn.readfile(args_file), "--since=main"))
+  end)
+
+  it("is about the worktree the latest turn changed, and asks when unsure", function()
+    local function cwd()
+      return vim.iter(vim.fn.readfile(args_file)):find(function(arg)
+        return vim.startswith(arg, "--cwd=")
+      end)
+    end
+    local tree = root .. "/.worktrees/x"
+    vim.fn.mkdir(tree, "p")
+    local here = { root = root, workspace = root, name = "main", current = true, files = { {} } }
+    local there = { root = tree, workspace = tree, name = "feat/x", current = false, sha = "cccccccccccc" }
+    there.files = { { added = 1, removed = 0 } }
+    checkpoints = { { sha = "aaaaaaaaaaaa", kind = "turn", prompt = "fix it", createdAt = "" } }
+    changed, checkouts = { there }, { here, there }
+
+    changes.open()
+    wait_for(shown)
+    assert.are.equal("--cwd=" .. tree, cwd())
+    assert.is_true(vim.tbl_contains(vim.fn.readfile(args_file), "--since=cccccccccccc"))
+    assert.truthy(vim.fn.getline(1):find('the turn "fix it" (aaaaaaaa) in feat/x', 1, true))
+
+    -- Flipping the order stays in that worktree.
+    vim.fn.delete(args_file)
+    press("<Tab>")
+    wait_for(function()
+      return vim.fn.getline(4) == "Reading order (entry points first)"
+    end)
+    assert.are.equal("--cwd=" .. tree, cwd())
+
+    -- With a revision and no changed checkout, the user picks.
+    changed = {}
+    here.files, there.files = nil, nil
+    local select, labels = vim.ui.select, nil
+    ---@diagnostic disable-next-line: duplicate-set-field (stubbed for the test)
+    vim.ui.select = function(items, opts, on_choice)
+      labels = vim.tbl_map(opts.format_item, items)
+      on_choice(items[2])
+    end
+    changes.open("main")
+    vim.ui.select = select
+    assert.same({ "main (this workspace)", "feat/x" }, labels)
+    wait_for(function()
+      return vim.fn.getline(1):find("since main in feat/x", 1, true) ~= nil
+    end)
+    assert.are.equal("--cwd=" .. tree, cwd())
   end)
 
   it("opens a declaration in the editor and keeps the list", function()

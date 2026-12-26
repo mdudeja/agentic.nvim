@@ -6,7 +6,13 @@
 --- untracked, non-ignored ones), recorded as one reflog entry of
 --- `checkpoints.ref`. It is built with a private GIT_INDEX_FILE, so the
 --- user's index, stash and HEAD are never touched. Metadata lives in commit
---- trailers (Agentic-Session / Agentic-Kind / Agentic-Created).
+--- trailers (Agentic-Session / Agentic-Kind / Agentic-Created /
+--- Agentic-Worktree / Agentic-Turn).
+---
+--- A repository can have several checkouts: the main one and its linked git
+--- worktrees. They share the ref, so every checkpoint names the checkout it is
+--- of, and is only ever restored there. A turn's checkpoints, one per checkout,
+--- share a turn id.
 ---
 --- Every function here runs git without blocking, so it must be called inside
 --- `agentic.acp.async.run`. Failures raise `{ code = "git", message = ... }`.
@@ -23,6 +29,19 @@ local async = require("agentic.acp.async")
 ---@field kind Agentic.acp.CheckpointKind
 ---@field prompt string first non-blank prompt line ("" for backups)
 ---@field createdAt string ISO-8601 UTC
+---@field worktree string? id of its checkout (nil: from before these were recorded)
+---@field turn string? shared by the checkpoints taken before the same turn
+
+---@class Agentic.acp.Checkout
+---@field id string "." for the main checkout, else git's name for the worktree
+---@field path string
+---@field name string its branch, or its folder name
+---@field created { at: string, commit: string }? when a linked worktree was added, and at which commit
+
+---@class Agentic.acp.TurnChanges
+---@field sha string the checkout's checkpoint
+---@field checkout Agentic.acp.Checkout
+---@field files Agentic.acp.Change[]
 
 ---@class Agentic.acp.Change
 ---@field path string repo-relative, "/"-separated
@@ -40,7 +59,7 @@ local async = require("agentic.acp.async")
 ---@field enabled boolean? -- snapshot the working tree before each turn
 ---@field ref string? -- the ref whose reflog holds the checkpoints
 ---@field exclude string[]? -- pathspecs never checkpointed
----@field keep integer? -- newest checkpoints kept
+---@field keep integer? -- newest checkpoints kept, for each checkout
 ---@field prune_every integer? -- prune after this many turns
 ---@field identity { name: string, email: string }? -- author of checkpoint commits
 ---@field title_max integer? -- longest prompt line kept as the title
@@ -182,6 +201,121 @@ local function head_sha(root)
   return res.code == 0 and vim.trim(res.stdout) or nil
 end
 
+---@param time integer?
+---@return string
+local function iso(time)
+  return os.date("!%Y-%m-%dT%H:%M:%SZ", time) --[[@as string]]
+end
+
+--- Id of the main checkout. Not a name git gives a linked worktree.
+local MAIN = "."
+
+---@param path string
+---@return string
+local function real(path)
+  return vim.uv.fs_realpath(path) or path
+end
+
+--- A linked worktree's id and when it was added, from its `.git` file and the
+--- first entry of its HEAD reflog.
+---@param path string
+---@return string? id
+---@return { at: string, commit: string }? created
+local function linked_info(path)
+  local ok, dotgit = pcall(vim.fn.readfile, vim.fs.joinpath(path, ".git"), "", 1)
+  local gitdir = ok and dotgit[1] and dotgit[1]:match("^gitdir: (.+)$")
+  if not gitdir then
+    return nil
+  end
+  if not vim.startswith(gitdir, "/") then
+    gitdir = vim.fs.joinpath(path, gitdir)
+  end
+  local read, log = pcall(vim.fn.readfile, vim.fs.joinpath(gitdir, "logs", "HEAD"), "", 1)
+  local commit, time = (read and log[1] or ""):match("^%x+ (%x+) .-> (%d+) ")
+  return vim.fs.basename(gitdir), commit and { at = iso(tonumber(time)), commit = commit } or nil
+end
+
+--- The repository's checkouts that exist on disk, the main one first.
+---@param root string
+---@return Agentic.acp.Checkout[]
+function M.checkouts(root)
+  root = repo(root)
+  local out, own = {}, false
+  local blocks = vim.split(git_text(root, { "worktree", "list", "--porcelain" }), "\n\n", { trimempty = true })
+  for i, block in ipairs(blocks) do
+    local path = block:match("^worktree ([^\n]+)")
+    if path and vim.fn.isdirectory(path) == 1 and not (block .. "\n"):find("\nbare\n", 1, true) then
+      local is_root = real(path) == real(root)
+      own = own or is_root
+      local id, created = MAIN, nil ---@type string?, { at: string, commit: string }?
+      if i > 1 then
+        id, created = linked_info(path)
+      end
+      if id then
+        out[#out + 1] = {
+          id = id,
+          path = is_root and root or path,
+          name = block:match("\nbranch refs/heads/([^\n]+)") or vim.fs.basename(path),
+          created = created,
+        }
+      end
+    end
+  end
+  -- In a submodule git lists its repository's folder instead of the checkout.
+  if not own then
+    out = vim.tbl_filter(function(c)
+      return c.id ~= MAIN
+    end, out)
+    table.insert(out, 1, { id = MAIN, path = root, name = vim.fs.basename(root) })
+  end
+  return out
+end
+
+--- The checkout `root` is in.
+---@param root string
+---@param checkouts? Agentic.acp.Checkout[]
+---@return Agentic.acp.Checkout
+function M.checkout(root, checkouts)
+  root = repo(root)
+  for _, c in ipairs(checkouts or M.checkouts(root)) do
+    if c.path == root then
+      return c
+    end
+  end
+  fail("Not a checkout of the repository: " .. root)
+  return {} -- unreachable
+end
+
+--- Calls `fn` for every item at once, each in its own coroutine, and waits for
+--- all. A failure is logged and leaves that item's result nil.
+---@generic T, R
+---@param items T[]
+---@param fn fun(item: T): R?
+---@return table<integer, R> results by the item's index
+local function each(items, fn)
+  local results, left = {}, #items
+  if left == 0 then
+    return results
+  end
+  async.await(function(done)
+    for i, item in ipairs(items) do
+      async.run(function()
+        local ok, result = pcall(fn, item)
+        if ok then
+          results[i] = result
+        else
+          require("agentic.ui.log").warn("Checkpoints: " .. M.message(result))
+        end
+        left = left - 1
+        if left == 0 then
+          done()
+        end
+      end)
+    end
+  end)
+  return results
+end
+
 local counter = 0
 
 --- Runs `fn(env)` with a throwaway index, so the real one is never touched.
@@ -203,6 +337,20 @@ local function with_temp_index(root, fn)
   return result
 end
 
+--- Pathspecs leaving out the checkouts inside `root`: git would add each as a
+--- link to its current commit.
+---@param root string
+---@return string[]
+local function nested(root)
+  local out = {}
+  for _, c in ipairs(M.checkouts(root)) do
+    if vim.startswith(c.path, root .. "/") then
+      out[#out + 1] = ":(exclude,literal)" .. c.path:sub(#root + 2)
+    end
+  end
+  return out
+end
+
 --- Tree id of the working tree as it is now (`.agentic/` excluded).
 ---@param root string
 ---@return string
@@ -215,6 +363,7 @@ function M.worktree_tree(root)
     end
     local args = { "add", "-A", "--", "." }
     vim.list_extend(args, M.options().exclude)
+    vim.list_extend(args, nested(root))
     git_text(root, args, { env = env })
     return git_text(root, { "write-tree" }, { env = env })
   end)
@@ -233,39 +382,98 @@ function M.title(text)
   return ""
 end
 
---- Records the working tree as a checkpoint (clean trees too, so every turn
---- is a rollback target). Returns the commit sha.
----@param root string
----@param meta { session_id?: string, kind: Agentic.acp.CheckpointKind, prompt?: string }
----@return string
-function M.snapshot(root, meta)
-  root = repo(root)
-  local tree = M.worktree_tree(root)
-  local head = head_sha(root)
+---@class Agentic.acp.checkpoints.meta
+---@field session_id string?
+---@field kind Agentic.acp.CheckpointKind
+---@field prompt string?
+---@field turn string?
+
+--- Writes a checkpoint commit of `tree` for a checkout. It counts only once
+--- `record`ed.
+---@param checkout Agentic.acp.Checkout
+---@param tree string
+---@param parent string?
+---@param meta Agentic.acp.checkpoints.meta
+---@return string sha
+local function commit(checkout, tree, parent, meta)
   local title = M.title(meta.prompt)
-  local message = table.concat({
+  local message = {
     title ~= "" and title or ("agentic " .. meta.kind .. " checkpoint"),
     "",
     "Agentic-Session: " .. (meta.session_id or ""),
     "Agentic-Kind: " .. meta.kind,
-    "Agentic-Created: " .. os.date("!%Y-%m-%dT%H:%M:%SZ"),
-    "",
-  }, "\n")
+    "Agentic-Created: " .. iso(),
+    "Agentic-Worktree: " .. checkout.id,
+  }
+  if meta.turn then
+    message[#message + 1] = "Agentic-Turn: " .. meta.turn
+  end
+  message[#message + 1] = ""
   local args = { "commit-tree", "--no-gpg-sign", tree }
-  if head then
-    vim.list_extend(args, { "-p", head })
+  if parent then
+    vim.list_extend(args, { "-p", parent })
   end
   vim.list_extend(args, { "-F", "-" })
-  local sha = git_text(root, args, { env = identity(), stdin = message })
+  return git_text(checkout.path, args, { env = identity(), stdin = table.concat(message, "\n") })
+end
+
+--- Adds a checkpoint commit to the ref's reflog.
+---@param root string
+---@param sha string
+---@param kind Agentic.acp.CheckpointKind
+local function record(root, sha, kind)
   git_text(root, {
     "update-ref",
     "--create-reflog",
     "-m",
-    "agentic checkpoint (" .. meta.kind .. ")",
+    "agentic checkpoint (" .. kind .. ")",
     M.options().ref,
     sha,
   })
+end
+
+--- Records the working tree as a checkpoint (clean trees too, so every turn
+--- is a rollback target). Returns the commit sha.
+---@param root string
+---@param meta Agentic.acp.checkpoints.meta
+---@return string
+function M.snapshot(root, meta)
+  local checkout = M.checkout(root)
+  local sha = commit(checkout, M.worktree_tree(checkout.path), head_sha(checkout.path), meta)
+  record(checkout.path, sha, meta.kind)
   return sha
+end
+
+--- Records a checkpoint of every checkout before a turn, since the agent may
+--- work in any of them. One that fails is logged and left out.
+---@param root string
+---@param meta { session_id: string?, prompt: string? }
+---@return string? sha the checkpoint of the checkout `root` is in
+function M.snapshot_turn(root, meta)
+  root = repo(root)
+  counter = counter + 1
+  local turn = ("%d-%d-%d"):format(os.time(), vim.uv.os_getpid(), counter)
+  local checkouts = M.checkouts(root)
+  local shas = each(checkouts, function(c)
+    return commit(c, M.worktree_tree(c.path), head_sha(c.path), {
+      session_id = meta.session_id,
+      kind = "turn",
+      prompt = meta.prompt,
+      turn = turn,
+    })
+  end)
+  -- One at a time: they all lock the same ref.
+  ---@type string?
+  local own
+  for i, c in ipairs(checkouts) do
+    if shas[i] then
+      record(root, shas[i], "turn")
+      if c.path == root then
+        own = shas[i]
+      end
+    end
+  end
+  return own
 end
 
 ---@param sha string
@@ -288,27 +496,53 @@ local function parse(sha, body)
     kind = kind,
     prompt = first == ("agentic " .. kind .. " checkpoint") and "" or first,
     createdAt = trailer("Agentic%-Created") or "",
+    worktree = trailer("Agentic%-Worktree"),
+    turn = trailer("Agentic%-Turn"),
   }
 end
 
---- Checkpoints, newest first, optionally only one session's.
+--- Every reflog entry of the ref, newest first: `false` for one that isn't a
+--- checkpoint, so that positions match the reflog's.
+---@param root string
+---@return (Agentic.acp.Checkpoint|false)[]
+local function entries(root)
+  local res = git(root, { "log", "-g", "--format=%H%x00%B%x1e", M.options().ref })
+  if res.code ~= 0 then
+    return {} -- no checkpoint recorded yet
+  end
+  local out = {}
+  for entry in vim.gsplit(res.stdout, "\30", { plain = true }) do
+    local sha, body = entry:gsub("^\n+", ""):match("^(%x+)%z(.*)$")
+    if sha then
+      out[#out + 1] = parse(sha, body) or false
+    end
+  end
+  return out
+end
+
+--- Whether checkpoint `c` is of `checkout`. One taken before a worktree was
+--- added is of an earlier worktree with the same name. Checkpoints that don't
+--- say count as the main checkout's.
+---@param c Agentic.acp.Checkpoint
+---@param checkout Agentic.acp.Checkout
+---@return boolean
+local function belongs(c, checkout)
+  return (c.worktree or MAIN) == checkout.id and not (checkout.created and c.createdAt < checkout.created.at)
+end
+
+--- Checkpoints of the checkout `root` is in, newest first, optionally only one
+--- session's.
 ---@param root string
 ---@param opts? { session_id?: string, limit?: integer }
 ---@return Agentic.acp.Checkpoint[]
 function M.list(root, opts)
   opts = opts or {}
-  root = repo(root)
-  local res = git(root, { "log", "-g", "--format=%H%x00%B%x1e", M.options().ref })
-  if res.code ~= 0 then
-    return {} -- no checkpoint recorded yet
-  end
+  local checkout = M.checkout(root)
   local seen, out = {}, {}
-  for record in vim.gsplit(res.stdout, "\30", { plain = true }) do
-    local sha, body = record:gsub("^\n+", ""):match("^(%x+)%z(.*)$")
-    if sha and not seen[sha] then
-      seen[sha] = true
-      local c = parse(sha, body)
-      if c and (not opts.session_id or c.sessionId == opts.session_id) then
+  for _, c in ipairs(entries(checkout.path)) do
+    if c and not seen[c.sha] and belongs(c, checkout) then
+      seen[c.sha] = true
+      if not opts.session_id or c.sessionId == opts.session_id then
         out[#out + 1] = c
         if opts.limit and #out >= opts.limit then
           break
@@ -319,25 +553,51 @@ function M.list(root, opts)
   return out
 end
 
---- Fails unless `sha` is a recorded checkpoint; returns the full sha.
+--- The checkpoint `sha` (which may be abbreviated); fails when there is none.
 ---@param root string
 ---@param sha string
----@return string
-local function assert_checkpoint(root, sha)
+---@return Agentic.acp.Checkpoint
+local function find(root, sha)
   if type(sha) ~= "string" or not sha:match("^%x%x%x%x+$") or #sha > 64 then
     fail("Not a checkpoint: " .. tostring(sha))
   end
   local res = git(root, { "rev-parse", "--verify", "-q", sha .. "^{commit}" })
   local full = vim.trim(res.stdout)
   if res.code == 0 then
-    for _, c in ipairs(M.list(root)) do
-      if c.sha == full then
-        return full
+    for _, c in ipairs(entries(root)) do
+      if c and c.sha == full then
+        return c
       end
     end
   end
   fail("Not a checkpoint: " .. sha)
-  return "" -- unreachable
+  return {} -- unreachable
+end
+
+--- Fails unless `sha` is a recorded checkpoint; returns the full sha.
+---@param root string
+---@param sha string
+---@return string
+local function assert_checkpoint(root, sha)
+  return find(root, sha).sha
+end
+
+--- The checkout checkpoint `sha` is of, whichever one `root` is in. Fails when
+--- that worktree has been removed.
+---@param root string
+---@param sha string
+---@return Agentic.acp.Checkout checkout
+---@return Agentic.acp.Checkpoint checkpoint
+function M.owner(root, sha)
+  root = repo(root)
+  local c = find(root, sha)
+  for _, checkout in ipairs(M.checkouts(root)) do
+    if belongs(c, checkout) then
+      return checkout, c
+    end
+  end
+  fail(("The worktree of checkpoint %s (%s) no longer exists"):format(c.sha:sub(1, 8), c.worktree))
+  return {}, c -- unreachable
 end
 
 --- Rejects paths that would escape the repository; returns "/"-separated paths.
@@ -346,7 +606,13 @@ end
 function M.check_paths(paths)
   return vim.tbl_map(function(path)
     local clean = vim.fs.normalize(path)
-    if clean == "" or clean:sub(1, 1) == "/" or clean == ".." or vim.startswith(clean, "../") or clean:find("/%.%./") then
+    if
+      clean == ""
+      or clean:sub(1, 1) == "/"
+      or clean == ".."
+      or vim.startswith(clean, "../")
+      or clean:find("/%.%./")
+    then
       fail("Path must be relative to the repository: " .. path)
     end
     return (clean:gsub("^%./", ""))
@@ -467,8 +733,53 @@ local function remove_empty_dirs(root, dir)
   end
 end
 
---- Makes the working tree (or just `paths`) match checkpoint `sha`. Files
---- that differ are rewritten, files created since are deleted. A `restore`
+--- What changed in every checkout since the turn that checkpoint `sha` belongs
+--- to. A worktree added since then has no checkpoint from before it, so one of
+--- the commit it was added at is recorded now.
+---@param root string
+---@param sha string any of the turn's checkpoints
+---@return Agentic.acp.TurnChanges[] the main checkout first; unchanged ones have no files
+function M.turn_changes(root, sha)
+  root = repo(root)
+  local first = find(root, sha)
+  ---@type table<string, Agentic.acp.Checkpoint>
+  local of = { [first.worktree or MAIN] = first }
+  for _, c in ipairs(first.turn and entries(root) or {}) do
+    if c and c.kind == "turn" and c.turn == first.turn then
+      local known = of[c.worktree]
+      of[c.worktree] = known and known.createdAt > c.createdAt and known or c
+    end
+  end
+
+  local out = {}
+  for _, checkout in ipairs(M.checkouts(root)) do
+    local c, created = of[checkout.id], checkout.created
+    local base = c and belongs(c, checkout) and c.sha or nil
+    if not base and first.turn and created and created.at >= first.createdAt then
+      base = commit(checkout, created.commit .. "^{tree}", created.commit, {
+        session_id = first.sessionId,
+        kind = "turn",
+        prompt = first.prompt,
+        turn = first.turn,
+      })
+      record(root, base, "turn")
+    end
+    if base then
+      out[#out + 1] = { sha = base, checkout = checkout, files = {} }
+    end
+  end
+  local files = each(out, function(t)
+    return M.changes(t.checkout.path, t.sha)
+  end)
+  for i, t in ipairs(out) do
+    t.files = files[i] or {}
+  end
+  return out
+end
+
+--- Makes the working tree (or just `paths`) match checkpoint `sha`, which must
+--- be of the checkout `root` is in. Files that differ are rewritten, files
+--- created since are deleted. A `restore`
 --- checkpoint of the tree as it was is recorded first, so the rollback can
 --- itself be undone.
 ---@param root string
@@ -478,7 +789,11 @@ end
 function M.restore(root, sha, opts)
   opts = opts or {}
   root = repo(root)
-  local from = assert_checkpoint(root, sha)
+  local owner, c = M.owner(root, sha)
+  if owner.path ~= root then
+    fail(("Checkpoint %s is of another checkout, %s"):format(c.sha:sub(1, 8), owner.path))
+  end
+  local from = c.sha
   local backup = M.snapshot(root, { session_id = opts.session_id, kind = "restore" })
   local changed = M.changes(root, from, { paths = opts.paths, to = backup .. "^{tree}" })
 
@@ -507,21 +822,30 @@ function M.restore(root, sha, opts)
   return { backup = backup, restored = restored, deleted = deleted }
 end
 
---- Deletes reflog entries beyond the newest `keep`.
+--- Deletes each checkout's reflog entries beyond its newest `keep`. Those of
+--- worktrees that are gone share one such allowance.
 ---@param root string
 ---@param keep? integer default: checkpoints.keep
 function M.prune(root, keep)
   root = repo(root)
   keep = math.max(keep or M.options().keep, 1)
-  local ref = M.options().ref
-  local res = git(root, { "reflog", "show", "--format=%H", ref })
-  if res.code ~= 0 then
-    return
+  local checkouts = M.checkouts(root)
+  local counts, drop = {}, {}
+  for i, c in ipairs(entries(root)) do
+    local key = "gone"
+    for _, checkout in ipairs(checkouts) do
+      if c and belongs(c, checkout) then
+        key = checkout.id .. "/"
+      end
+    end
+    counts[key] = (counts[key] or 0) + 1
+    if counts[key] > keep then
+      drop[#drop + 1] = i - 1
+    end
   end
-  local count = #vim.split(vim.trim(res.stdout), "\n", { trimempty = true })
   -- Highest index first, so the remaining indexes don't shift.
-  for index = count - 1, keep, -1 do
-    git_text(root, { "reflog", "delete", ("%s@{%d}"):format(ref, index) })
+  for i = #drop, 1, -1 do
+    git_text(root, { "reflog", "delete", ("%s@{%d}"):format(M.options().ref, drop[i]) })
   end
 end
 

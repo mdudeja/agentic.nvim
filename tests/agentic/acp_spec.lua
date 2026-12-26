@@ -343,6 +343,164 @@ describe("acp backend", function()
       assert.are.same({ "hi" }, vim.fn.readfile(root .. "/new.txt"))
     end)
 
+    describe("with git worktrees", function()
+      local tree
+
+      --- A repository with the worktree `x`, a session, and `list(checkout)`.
+      local function setup(opts)
+        start(opts)
+        make_repo()
+        tree = root .. "/.worktrees/x"
+        git("worktree", "add", "-q", "-b", "feat/x", tree)
+        return new_session()
+      end
+
+      local function list(checkout, sid)
+        return call(function(cb)
+          api.list_checkpoints(sid, nil, cb, checkout)
+        end).checkpoints
+      end
+
+      local function changed(sha)
+        local res = call(function(cb)
+          api.turn_changes(sha, cb)
+        end)
+        local out = {}
+        for _, c in ipairs(res.changed) do
+          local files = vim.tbl_map(function(f)
+            return f.status .. " " .. f.path
+          end, c.files)
+          out[#out + 1] = { c.name, c.current, files }
+        end
+        return out, res.changed
+      end
+
+      it("snapshots each checkout, and shows and undoes what changed in a worktree", function()
+        local sid = setup()
+        ask("go")()
+        vim.fn.writefile({ "agent" }, tree .. "/a.txt")
+        vim.fn.writefile({ "new" }, tree .. "/new.txt")
+
+        local own = list(nil, sid)
+        assert.are.equal(1, #own)
+        assert.are.equal(1, #list(tree, sid))
+        local summary, checkouts = changed(own[1].sha)
+        assert.are.same({ { "feat/x", false, { "modified a.txt", "added new.txt" } } }, summary)
+
+        local res = call(function(cb)
+          api.restore_checkpoint(checkouts[1].sha, nil, cb)
+        end)
+        assert.are.same({ { "a.txt" }, { "new.txt" } }, { res.restored, res.deleted })
+        assert.are.same({ "one" }, vim.fn.readfile(tree .. "/a.txt"))
+        -- The backup is the worktree's too.
+        assert.are.equal(res.backup, list(tree)[1].sha)
+        assert.are.equal(1, #list(nil))
+      end)
+
+      it("never lists or restores one checkout's checkpoint in another", function()
+        setup()
+        vim.fn.writefile({ "tree" }, tree .. "/a.txt")
+        ask("go")()
+        local theirs = list(tree)[1].sha
+        for _, c in ipairs(list(nil)) do
+          assert.are_not.equal(theirs, c.sha)
+        end
+        -- Through the API it goes to its own checkout.
+        vim.fn.writefile({ "later" }, tree .. "/a.txt")
+        call(function(cb)
+          api.restore_checkpoint(theirs, nil, cb)
+        end)
+        assert.are.same({ "one" }, vim.fn.readfile(root .. "/a.txt"))
+        assert.are.same({ "tree" }, vim.fn.readfile(tree .. "/a.txt"))
+        -- The engine itself refuses.
+        local checkpoints, message = require("agentic.acp.checkpoints"), nil
+        require("agentic.acp.async").run(function()
+          local _, err = pcall(checkpoints.restore, root, theirs)
+          message = checkpoints.message(err)
+        end)
+        wait(function()
+          return message ~= nil
+        end, "the refusal")
+        assert.is_truthy(message:find("is of another checkout", 1, true))
+        assert.are.same({ "one" }, vim.fn.readfile(root .. "/a.txt"))
+      end)
+
+      it("compares a worktree added during the turn with the commit it started from", function()
+        local sid = setup()
+        ask("go")()
+        local added = root .. "/.worktrees/y"
+        git("worktree", "add", "-q", "-b", "feat/y", added)
+        vim.fn.writefile({ "agent" }, added .. "/a.txt")
+        git("-C", added, "commit", "-qam", "committed by the agent")
+        vim.fn.writefile({ "new" }, added .. "/new.txt")
+
+        local turn = list(nil, sid)[1]
+        local summary, checkouts = changed(turn.sha)
+        assert.are.same({ { "feat/y", false, { "modified a.txt", "added new.txt" } } }, summary)
+        -- Asking again records nothing more.
+        changed(turn.sha)
+        assert.are.equal(1, #list(added))
+
+        call(function(cb)
+          api.restore_checkpoint(checkouts[1].sha, nil, cb)
+        end)
+        assert.are.same({ "one" }, vim.fn.readfile(added .. "/a.txt"))
+        assert.are.equal(0, vim.fn.filereadable(added .. "/new.txt"))
+      end)
+
+      it("doesn't take a worktree for an earlier one of the same name", function()
+        setup()
+        vim.fn.writefile({ "first" }, tree .. "/a.txt")
+        ask("go")()
+        local old = list(tree)[1]
+        git("worktree", "remove", "--force", tree)
+        local _, gone = call(function(cb)
+          api.checkpoint_changes(old.sha, cb)
+        end)
+        assert.is_truthy(assert(gone).message:find("no longer exists", 1, true))
+
+        -- Checkpoint times have a resolution of a second.
+        vim.wait(1100)
+        git("branch", "-D", "feat/x")
+        git("worktree", "add", "-q", "-b", "feat/x", tree)
+        assert.are.same({}, list(tree))
+        local _, err = call(function(cb)
+          api.restore_checkpoint(old.sha, nil, cb)
+        end)
+        assert.is_truthy(assert(err).message:find("no longer exists", 1, true))
+        assert.are.same({ "one" }, vim.fn.readfile(tree .. "/a.txt"))
+      end)
+
+      it("keeps the newest checkpoints of each checkout", function()
+        setup({ checkpoints = { keep = 2, prune_every = 1 } })
+        for _, prompt in ipairs({ "1", "2", "3" }) do
+          ask(prompt)()
+        end
+        local function prompts(checkout)
+          return vim.tbl_map(function(c)
+            return c.prompt
+          end, list(checkout))
+        end
+        assert.are.same({ "3", "2" }, prompts(nil))
+        assert.are.same({ "3", "2" }, prompts(tree))
+        local reflog = vim.split(vim.trim(git("reflog", "show", "refs/agentic/checkpoints")), "\n")
+        assert.are.equal(4, #reflog)
+      end)
+
+      it("still offers checkpoints from before checkouts were recorded, in the main one", function()
+        setup()
+        local body = "old\n\nAgentic-Session: s\nAgentic-Kind: turn\nAgentic-Created: 2020-01-01T00:00:00Z\n"
+        local sha = vim.trim(git("commit-tree", "HEAD^{tree}", "-m", body))
+        git("update-ref", "--create-reflog", "-m", "x", "refs/agentic/checkpoints", sha)
+        assert.are.equal(sha, list(nil)[1].sha)
+        assert.are.same({}, list(tree))
+        local res = call(function(cb)
+          api.checkpoint_checkout(sha, cb)
+        end)
+        assert.are.same({ true, true, false }, { res.current, res.unlabelled, res.alone })
+      end)
+    end)
+
     it("restores only the given paths", function()
       start()
       make_repo()

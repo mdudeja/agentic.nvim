@@ -34,7 +34,8 @@ local full = true
 local bases = {}
 
 --- Hunks and files the user accepted or rejected, by checkpoint sha. Keys
---- include the content, so a later change to the same lines shows again.
+--- include the content, so a later change to the same lines shows again, and
+--- a hunk's place in the checkpoint, so identical hunks stay apart.
 ---@type table<string, table<string, true>>
 local resolved = {}
 
@@ -45,6 +46,7 @@ local resolved = {}
 ---@class Agentic.review.hunk
 ---@field b integer -- first changed line now (for b_count 0: the line before)
 ---@field b_count integer
+---@field first integer -- its line now; for b_count 0, the line after
 ---@field old string[] -- lines at the checkpoint
 ---@field new string[] -- lines now
 ---@field key string
@@ -133,9 +135,10 @@ function M.hunks(sha, file)
     local a, a_count, b, b_count = h[1], h[2], h[3], h[4]
     local old = a_count > 0 and vim.list_slice(base, a, a + a_count - 1) or {}
     local new = b_count > 0 and vim.list_slice(now, b, b + b_count - 1) or {}
-    local key = file.path .. "\0" .. table.concat(old, "\n") .. "\0" .. table.concat(new, "\n")
+    local key = file.path .. "\0" .. a .. "\0" .. table.concat(old, "\n") .. "\0" .. table.concat(new, "\n")
     if not done[key] then
-      out[#out + 1] = { b = b, b_count = b_count, old = old, new = new, key = key }
+      local first = b_count > 0 and b or b + 1
+      out[#out + 1] = { b = b, b_count = b_count, first = first, old = old, new = new, key = key }
     end
   end
   return out
@@ -169,11 +172,63 @@ local function pending(sha, file)
   return true, hunks
 end
 
---- Renders the review into `st.buf`, keeping the cursor near where it was.
+--- Where the cursor goes after a redraw: the same line of its hunk (or file
+--- header) if that is still there, else the next hunk after it, else the last
+--- one. Rows can't tell: a reviewed file disappears with all its lines.
+---@param st Agentic.review.state redrawn
+---@param at { file: Agentic.review.file, hunk?: Agentic.review.hunk } where it was
+---@param offset integer rows below the start of its hunk
+---@return integer? row 0-based
+local function follow(st, at, offset)
+  local order = {}
+  for i, file in ipairs(st.files) do
+    order[file.path] = i
+  end
+  local index = order[at.file.path] or 0
+  local first = at.hunk and at.hunk.first or 0
+
+  -- Hunk rows, plus the header of files that have no hunks to show.
+  local stops, with_hunks = {}, {}
+  for _, row in ipairs(st.hunk_rows) do
+    stops[#stops + 1] = row
+    with_hunks[st.rows[row].file] = true
+  end
+  for _, row in ipairs(st.file_rows) do
+    local file = st.rows[row].file
+    if not at.hunk and file.path == at.file.path then
+      return row
+    end
+    if not with_hunks[file] then
+      stops[#stops + 1] = row
+    end
+  end
+  table.sort(stops)
+
+  for _, row in ipairs(stops) do
+    local to = st.rows[row]
+    local i = order[to.file.path]
+    if i > index or (i == index and (not to.hunk or to.hunk.first >= first)) then
+      local same = to.hunk and at.hunk and to.hunk.key == at.hunk.key
+      return same and row + offset or row
+    end
+  end
+  return stops[#stops]
+end
+
+--- Renders the review into `st.buf`, keeping the cursor on its hunk or moving
+--- it to the next one (see `follow`).
 ---@param st Agentic.review.state
 local function render(st)
   local has_win = st.win and vim.api.nvim_win_is_valid(st.win)
-  local was_on_hunk = has_win and (st.rows[vim.api.nvim_win_get_cursor(st.win)[1] - 1] or {}).hunk ~= nil
+  local cursor = has_win and vim.api.nvim_win_get_cursor(st.win)[1] or 1
+  local at, offset = st.rows[cursor - 1], 0
+  if at and at.hunk then
+    for _, row in ipairs(st.hunk_rows) do
+      if st.rows[row].hunk == at.hunk then
+        offset = cursor - 1 - row
+      end
+    end
+  end
   local lines = {
     "# " .. st.title,
     "a/r accept/reject hunk · A/R whole file · ]h [h hunks · ]f [f files · <Tab> "
@@ -208,7 +263,7 @@ local function render(st)
         end
       end
       for k, h in ipairs(hunks) do
-        local first = h.b_count > 0 and h.b or h.b + 1
+        local first = h.first
         -- Whole files: unchanged lines belong to no hunk, so `a`/`r` there
         -- do nothing. Compact: context counts as part of its hunk.
         local owner = not full and { file = file, hunk = h } or nil
@@ -226,7 +281,7 @@ local function render(st)
         end
         shown = first + h.b_count - 1
         local next_hunk = hunks[k + 1]
-        local limit = next_hunk and ((next_hunk.b_count > 0 and next_hunk.b or next_hunk.b + 1) - 1) or #now
+        local limit = next_hunk and next_hunk.first - 1 or #now
         unchanged(first + h.b_count, math.min(limit, first + h.b_count + context - 1), owner)
         st.hunk_rows[#st.hunk_rows + 1] = hunk_row
       end
@@ -245,19 +300,8 @@ local function render(st)
   vim.api.nvim_buf_set_lines(st.buf, 0, -1, false, lines)
   vim.bo[st.buf].modifiable = false
   if has_win then
-    local row = math.min(vim.api.nvim_win_get_cursor(st.win)[1], #lines)
-    -- After resolving a hunk, move on to the next one (in the whole-file
-    -- view the row it was on is now an unchanged line).
-    if was_on_hunk and not (st.rows[row - 1] or {}).hunk and #st.hunk_rows > 0 then
-      local next_row = st.hunk_rows[#st.hunk_rows]
-      for _, r in ipairs(st.hunk_rows) do
-        if r >= row - 1 then
-          next_row = r
-          break
-        end
-      end
-      row = next_row + 1
-    end
+    local target = at and follow(st, at, offset)
+    local row = math.min(target and target + 1 or cursor, #lines)
     pcall(vim.api.nvim_win_set_cursor, st.win, { row, 0 })
   end
 end
@@ -522,7 +566,10 @@ local function show(sha, title, files)
     vim.api.nvim_set_current_win(st.win)
   end
   render(st)
-  jump(st.hunk_rows, 1)
+  -- A reload keeps its place.
+  if not at_cursor() then
+    jump(st.hunk_rows, 1)
+  end
 end
 
 --- Opens the review of everything that changed since checkpoint `sha`.
@@ -534,8 +581,9 @@ function M.open(sha, title)
     if not util.ok(result, err) or not result then
       return
     end
+    local place = checkpoints.place(result --[[@as Agentic.api.checkout]])
     if #(result.files or {}) == 0 then
-      util.notify("No changes since checkpoint " .. checkpoints.short(sha))
+      util.notify("No changes since checkpoint " .. checkpoints.short(sha) .. place)
       return
     end
 
@@ -543,7 +591,8 @@ function M.open(sha, title)
     local function done()
       waiting = waiting - 1
       if waiting == 0 then
-        show(sha, title, files)
+        -- A reload passes the title that already has it.
+        show(sha, vim.endswith(title, place) and title or title .. place, files)
       end
     end
 
@@ -570,12 +619,24 @@ function M.open(sha, title)
   end)
 end
 
---- Opens the review for the newest turn checkpoint.
+--- Opens the review of the latest turn, in the checkout it changed; asks which
+--- one when there are several.
 function M.open_latest()
   checkpoints.latest_turn(function(c)
-    if c then
-      M.open(c.sha, c.prompt ~= "" and c.prompt or nil)
+    if not c then
+      return
     end
+    api.turn_changes(c.sha, function(result, err)
+      if not util.ok(result, err) or not result then
+        return
+      end
+      if #result.changed == 0 then
+        return util.notify("No changes since the latest turn")
+      end
+      checkpoints.choose(result.changed, "Review which checkout?", function(changed)
+        M.open(changed.sha, c.prompt ~= "" and c.prompt or nil)
+      end)
+    end)
   end)
 end
 
