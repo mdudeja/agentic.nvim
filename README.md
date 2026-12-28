@@ -2,46 +2,48 @@
 
 # agentic.nvim
 
-**Claude, Codex, Gemini, Copilot and OpenCode in one Neovim sidebar.**<br>
-Chat with a coding agent, see what it changed in the order to read it, and roll back any turn.
+**Your coding agents. Your editor. Your control.**
+
+Bring Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode into one Neovim interface. Understand agent-generated changes, review them in dependency order, and roll back a turn when needed.
 
 [![Neovim 0.12+](https://img.shields.io/badge/Neovim-0.12%2B-57A143?logo=neovim&logoColor=white)](#requirements)
 [![Agent Client Protocol](https://img.shields.io/badge/protocol-ACP-89b4fa)](https://agentclientprotocol.com)
 [![MIT license](https://img.shields.io/badge/license-MIT-cba6f7)](LICENSE)
 
-[Install](#install) · [Quick start](#quick-start) · [Features](#features) · [Keys](#keys) · [Commands](#commands) · [Configuration](#configuration) · [Help](doc/agentic.txt)
+[Install](#install) · [Quick start](#quick-start) · [Features](#features) · [Keys](#keys) · [Commands](#commands) · [Configuration](#configuration) · [Integrations](#integrations) · [Help](#help)
 
 </div>
 
 ![A Python file next to the agentic sidebar: Claude has finished a turn, reports that 11 tests pass, and the transcript offers a review of the 2 files it changed](docs/images/hero.png)
 
-agentic.nvim is a Neovim plugin that talks to the coding agents you already use, over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). It starts the agent's own CLI and uses the login that CLI already has. There is no server to run, and it's all Lua.
+agentic.nvim is a Lua Neovim plugin built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). It starts the agent's own CLI and uses its existing authentication rather than requiring a separate backend server. Switch providers, share skills and MCP tools, and manage the work without leaving your editor.
 
-## Why agentic.nvim
+## Why agentic.nvim?
 
-- **Know where to start reading.** After a big change, get the files in [review order](#review-in-reading-order): what everything else depends on comes first, and the tests to run come last.
-- **One interface for every agent.** Switch agents with a key, or [hand a task over](#hand-a-task-to-another-agent) when one runs out of quota.
-- **Every turn can be undone.** In a git repository, a checkpoint is taken before each prompt, without touching your index, stash or branches.
-- **Review what really changed.** Accept or reject hunks from everything a turn did on disk, including shell commands and formatters.
-- **It sees what you see.** Your current file or selection goes along with the prompt, unsaved edits included. Add other files, diagnostics or images with `@`.
-- **Shared setup.** Your [skills](#skills-and-mcp-for-every-agent) and MCP servers work in every agent.
+- **Know where to start reading.** With agentic-indexer, read changed files in [review order](#review-in-reading-order), inspect changed declarations and identify relevant tests.
+- **Review what really changed.** Inspect the actual on-disk diff, including changes made through shell commands and formatters, and accept or reject individual hunks.
+- **Keep control of your work.** Git-backed checkpoints capture the working tree before prompts and support rollback without using your ordinary stash or changing your branches.
+- **Switch agents without starting from scratch.** [Hand off a task](#hand-a-task-to-another-agent) with its conversation and changes, even if the original agent stopped.
+- **Share your development context.** Attach selections, unsaved buffers, diagnostics, images and workspace outlines.
+- **Configure once.** Share Agent [Skills](#skills-and-mcp-for-every-agent) and MCP servers across supported providers.
 
 ## Requirements
 
 - Neovim 0.12 or later.
-- At least one agent CLI on your `PATH`, signed in:
+- At least one configured and authenticated ACP agent CLI on your `PATH`, signed in:
 
-  | Agent | Command agentic runs | Install |
-  |---|---|---|
-  | Claude | `claude-agent-acp` | `npm i -g @agentclientprotocol/claude-agent-acp` |
-  | Codex | `codex-acp` | `npm i -g @agentclientprotocol/codex-acp` |
-  | Gemini | `gemini --acp` | `npm i -g @google/gemini-cli` |
-  | Copilot | `copilot --acp` | `npm i -g @github/copilot` |
-  | OpenCode | `opencode acp` | `npm i -g opencode-ai` |
+| Agent | Command | Install |
+| --- | --- | --- |
+| Claude | `claude-agent-acp` | `npm i -g @agentclientprotocol/claude-agent-acp` |
+| Codex | `codex-acp` | `npm i -g @agentclientprotocol/codex-acp` |
+| Gemini | `gemini --acp` | `npm i -g @google/gemini-cli` |
+| Copilot | `copilot --acp` | `npm i -g @github/copilot` |
+| OpenCode | `opencode acp` | `npm i -g opencode-ai` |
 
-- git, for checkpoints, review and rollback.
-- Recommended: [agentic-indexer](https://github.com/mdudeja/agentic-indexer#install), for [reviewing in reading order](#review-in-reading-order).
-- A [Nerd Font](https://www.nerdfonts.com), for the icons.
+- git for review, checkpoints and rollback.
+- A [Nerd Font](https://www.nerdfonts.com/) for icons.
+- Recommended: [agentic-indexer](https://github.com/mdudeja/agentic-indexer) for [reviewing in reading order](#review-in-reading-order).
+- Optional: Node.js 22 or later for MCP integration via mcphub.nvim.
 
 ## Install
 
@@ -51,26 +53,30 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 {
   "mdudeja/agentic.nvim",
   lazy = false,
-  import = "agentic.deps", -- snacks.nvim, mcphub.nvim and the integrations below
+  import = "agentic.deps", -- snacks.nvim, mcphub.nvim and optional integrations
   opts = {
-    provider = "claude", -- or "codex", "gemini", "copilot", "opencode"
+    provider = "claude", -- or "codex", "gemini", "copilot", "opencode". Default provider. Can be changed in each session.
   },
 }
 ```
 
-Then run `:checkhealth agentic`. It checks Neovim, the agent CLIs and the optional tools.
+Run `:checkhealth agentic` to verify the Neovim version, available agent CLIs and optional dependencies.
 
 <details>
-<summary><b>Without <code>import</code></b>: a minimal install, configuring the integrations yourself</summary>
+<summary>Minimal install and manual integrations</summary>
 
 ```lua
 {
   "mdudeja/agentic.nvim",
   lazy = false,
-  dependencies = { "folke/snacks.nvim" }, -- pickers; without it, vim.ui.select
+  dependencies = { "folke/snacks.nvim" },
   opts = { provider = "claude", mcphub = false },
 }
 ```
+
+Without snacks.nvim, the plugin falls back to native Neovim pickers.
+
+If you don't import the optional dependency specs, configure existing plugins yourself:
 
 ```lua
 -- render-markdown.nvim
@@ -81,14 +87,13 @@ sources = {
   providers = { agentic = { name = "Agentic", module = "agentic.cmp.blink" } },
   per_filetype = { agentic_input = { "agentic", "buffer" } },
 }
--- in the composer, open the menu by itself only for `@` and `/`
 completion = { menu = { auto_show = function()
   return vim.bo.filetype == "agentic_input" and require("agentic.cmp.blink").auto_show()
 end } }
 
 -- lualine.nvim
 extensions = { "agentic" }
--- or place components anywhere
+-- or use individual components:
 lualine_x = { { "agentic", item = "model" }, { "agentic", item = "mode" } }
 ```
 
@@ -96,11 +101,11 @@ lualine_x = { { "agentic", item = "model" }, { "agentic", item = "mode" } }
 
 ## Quick start
 
-1. Press `<leader>at`. The sidebar opens and your agent starts. If you worked here before, your last session continues.
-2. Type a prompt and press `<CR>`. The file you were editing is attached automatically.
-3. When the turn ends, press `<leader>ar` to see what changed in reading order, or `<leader>ad` to accept and reject hunks.
+1. Press `<leader>at` to open the sidebar. Your configured agent starts and resumes the most recent workspace session when available.
+2. Enter a prompt and press `<CR>`. The last active file is attached automatically, including unsaved content.
+3. When the turn finishes, press `<leader>ad` to review its changes. With agentic-indexer installed, use `<leader>ar` to see the recommended reading order.
 
-To ask about specific code, select it and press `<leader>av`. Press `?` in the composer's normal mode to see every key.
+To ask about a particular block of code, select it and press `<leader>av`. Press `?` in the composer's normal mode for key hints.
 
 ## Features
 
@@ -119,44 +124,69 @@ This needs [agentic-indexer](https://github.com/mdudeja/agentic-indexer#install)
 
 ### Review a turn, hunk by hunk
 
-`<leader>ad` shows everything the last turn changed on disk. Press `a` to accept a hunk, `r` to reject it, `A` or `R` for the whole file, and `<CR>` for a side-by-side diff.
+`<leader>ad` shows everything the last turn changed on disk.
+
+| Key | Action |
+| --- | --- |
+| `a` / `r` | Accept / reject a hunk |
+| `A` / `R` | Accept / reject an entire file |
+| `<CR>` | Open a side-by-side diff |
+
+Changes are already present on disk. Acceptance marks a reviewed change, and rejection restores the relevant content from the checkpoint. For an open buffer with unsaved edits, a hunk rejection updates that buffer rather than automatically saving it.
 
 ![The review window: a diff of statement.py with removed and added lines, and the review keys on top](docs/images/review.png)
 
 ### Roll back to any turn
 
-`<leader>aD` lists the checkpoints and what going back would change. You can also press `<CR>` on any `## You` header in the transcript. A backup is taken first, so a rollback can be undone too. Git worktrees are covered.
+In git repositories, agentic captures a checkpoint before sending a prompt. Checkpoints include tracked and non-ignored untracked files, without modifying the ordinary index, stash or branch history.
+
+Use `<leader>aD` to choose a checkpoint, or press `<CR>` on a turn's `## You` header. A backup checkpoint is created before restoring the workspace, making the rollback itself reversible. Git worktrees are supported; the rollback applies to the checkout where the checkpoint was taken.
 
 ![The checkpoint picker: two turns on the left, and on the right the two files a rollback would change](docs/images/checkpoints.png)
 
 ### Switch agents, models and modes
 
-`<leader>ap` switches the agent, `<leader>am` the model and `<leader>ao` the mode. `<leader>ac` has every other setting the agent offers, such as reasoning effort. `<leader>as` lists your sessions, including ones started in the agent's own CLI.
+- `<leader>ap` — choose an installed provider.
+- `<leader>am` — select a model.
+- `<leader>ao` — select a mode.
+- `<leader>ac` — other provider settings, such as reasoning effort.
+- `<leader>as` — manage known sessions, including sessions started through the agent's own CLI.
+
+Feature availability depends on the selected agent and its ACP implementation.
 
 ![The provider picker, listing Claude, Codex, Copilot, Echo, Gemini and OpenCode](docs/images/providers.png)
 
 ### Give it the right context
 
-Type `@` in the composer (with [blink.cmp](https://github.com/saghen/blink.cmp)), or use the pickers in normal mode:
+With [blink.cmp](https://github.com/saghen/blink.cmp), type `@` to complete context mentions, or use the normal-mode pickers.
 
 | Mention | Attaches |
-|---|---|
-| `@path/to/file`, `@file:10-20` | a file, or some of its lines |
-| `@selection` | your last visual selection |
-| `@diagnostics` | all current diagnostics |
-| `@workspace` | an outline of the workspace's files |
-| `@image`, `@link` | an image, or a URL |
+| --- | --- |
+| `@path/to/file` or `@file:10-20` | A file or specified lines |
+| `@selection` | The last visual selection |
+| `@diagnostics` | Current diagnostics |
+| `@workspace` | Workspace file outline |
+| `@image` / `@link` | An image or URL |
 
-Type `/` at the start of a prompt for the agent's own slash commands.
+Type `/` at the beginning of the prompt for the selected agent's available slash commands.
 
 ### Hand a task to another agent
 
-`:AgenticHandoff codex` opens a Codex session with the conversation, the changed files and their diff attached, ready to send. It works even if the first agent has stopped.
+When one agent runs out of quota or you want another model to continue, run:
+
+```vim
+:AgenticHandoff codex
+```
+
+The plugin opens a new session with the conversation, changed files and diff attached, ready for you to send the prompt. The handoff works even if the first agent has stopped.
 
 ### Skills and MCP for every agent
 
-- **Skills:** put a skill in `~/.config/agentic/skills` once, and it's linked into every agent you have installed. `:AgenticSkills adopt` brings in skills you already have, or a collection such as [agentic-skills](https://github.com/mdudeja/agentic-skills).
-- **MCP:** servers from [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim) reach every agent, along with editor tools for diagnostics, LSP and unsaved buffers. Needs Node.js 22 or later.
+**Shared skills:** put a skill in `~/.config/agentic/skills` once, and it's linked into every agent you have installed. Run `:AgenticSkills adopt` to adopt existing skills or choose ones from collections such as [agentic-skills](https://github.com/mdudeja/agentic-skills).
+
+**Shared MCP tools:** With [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim), every agent can use configured MCP servers and editor tools, including diagnostics, LSP queries and unsaved buffers. Requires Node.js 22 or newer.
+
+**Engineering workflows:** With the relevant [agentic-skills](https://github.com/mdudeja/agentic-skills) skills installed, open the issue dashboard with `:AgenticDashboard` or `<leader>ai`, and draft commit messages with `:AgenticCommitMessage` or `<leader>ag`.
 
 ### And more
 
@@ -168,17 +198,17 @@ Type `/` at the start of a prompt for the agent's own slash commands.
 ## Keys
 
 | Key | Action | Key | Action |
-|---|---|---|---|
-| `<leader>at` | open or close the sidebar | `<leader>ad` | review the last turn |
-| `<leader>av` | ask about the selection | `<leader>ar` | changes in reading order |
-| `<leader>an` | new session | `<leader>aD` | checkpoints, roll back |
-| `<leader>as` | sessions | `<leader>ah` | hand off to another agent |
-| `<leader>ap` | switch agent | `<leader>ag` | draft a commit message |
-| `<leader>am` | pick model | `<leader>ai` | issues dashboard |
-| `<leader>ao` | pick mode | `<leader>aS` | usage stats |
-| `<leader>ac` | agent settings | `<leader>ax` | cancel the turn |
+| --- | --- | --- | --- |
+| `<leader>at` | Toggle sidebar | `<leader>ad` | Review latest turn |
+| `<leader>av` | Ask about selection | `<leader>ar` | Changes in reading order |
+| `<leader>an` | New session | `<leader>aD` | Checkpoints / rollback |
+| `<leader>as` | Sessions | `<leader>ah` | Agent handoff |
+| `<leader>ap` | Switch agent | `<leader>ag` | Draft commit message |
+| `<leader>am` | Pick model | `<leader>ai` | Issue dashboard |
+| `<leader>ao` | Pick mode | `<leader>aS` | Usage statistics |
+| `<leader>ac` | Agent settings | `<leader>ax` | Cancel turn |
 
-`<leader>ag` and `<leader>ai` need skills from [agentic-skills](https://github.com/mdudeja/agentic-skills).
+The dashboard and commit-message bindings require the relevant [agentic-skills](https://github.com/mdudeja/agentic-skills) skills. Reading-order review requires [agentic-indexer](https://github.com/mdudeja/agentic-indexer).
 
 <details>
 <summary><b>Composer keys</b></summary>
@@ -209,19 +239,21 @@ Change or turn off the ones that aren't for attaching context with `composer_key
 ## Commands
 
 | Command | What it does |
-|---|---|
+| --- | --- |
 | `:AgenticToggle` | Open or close the sidebar |
-| `:AgenticProvider [name]` | Switch agent |
-| `:AgenticSessions[!]` | Switch, rename or delete sessions; `!` asks every installed agent |
-| `:AgenticReview [sha]` | Review the last turn, or everything since a checkpoint |
-| `:AgenticChanges [rev]` | Changes in reading order, since the last turn or a branch, tag or commit |
-| `:AgenticCheckpoints` | Roll back to a checkpoint, or review since it |
+| `:AgenticProvider [name]` | Switch providers |
+| `:AgenticSessions[!]` | Open, rename or delete sessions; bang asks all installed agents |
+| `:AgenticReview [sha]` | Review the latest turn or changes since a checkpoint |
+| `:AgenticChanges [rev]` | Review changed files in reading order |
+| `:AgenticCheckpoints` | Browse checkpoints, review or restore |
 | `:AgenticHandoff [provider]` | Continue the task on another agent |
-| `:AgenticSkills [sync\|new\|adopt]` | Manage the shared skills |
-| `:AgenticStats [provider] [days]` | Usage stats |
-| `:AgenticLog` | The log, with the agent's error output |
+| `:AgenticSkills [sync\|new\|adopt]` | Manage shared skills |
+| `:AgenticDashboard` | Open the issue dashboard (requires [agentic-skills](https://github.com/mdudeja/agentic-skills)) |
+| `:AgenticCommitMessage` | Draft a commit message (requires [agentic-skills](https://github.com/mdudeja/agentic-skills)) |
+| `:AgenticStats [provider] [days]` | Usage statistics |
+| `:AgenticLog` | View the log, including agent errors |
 
-The rest are in `:help agentic-commands`.
+See `:help agentic-commands` for the remaining commands and options.
 
 ## Configuration
 
@@ -229,17 +261,17 @@ The options you're most likely to change, with their defaults:
 
 ```lua
 opts = {
-  provider = "echo", -- a scripted test agent, so set your own
-  auto_context = true, -- attach the current file or selection
-  resume_last_session = true, -- continue the last session on startup
-  markdown = true, -- show the transcript as markdown
+  provider = "echo", -- scripted test agent; choose your own provider
+  auto_context = true,
+  resume_last_session = true,
+  markdown = true,
   views = {
     main = { split = "right", size = { width = 0.33 } },
     chat = { anchor = "main", split = "below", size = { height = 0.2 } },
   },
   checkpoints = { keep = 200 }, -- or false
   notify = { when = "unfocused", min_seconds = 30 }, -- or false
-  skills = { sources = {} }, -- skill collections to adopt from
+  skills = { sources = {} },
   mcphub = {}, -- or false
 }
 ```
@@ -248,23 +280,43 @@ Every option, including floating windows, custom agent commands and extra keymap
 
 ## Integrations
 
-All optional. With `import = "agentic.deps"`, each is set up when you have it installed:
+Optional integrations can be configured automatically through the `agentic.deps` lazy.nvim import. Each is set up when you have it installed.
 
-| Plugin | What it adds |
-|---|---|
-| [snacks.nvim](https://github.com/folke/snacks.nvim) | Pickers and prompts (installed by `import`) |
-| [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim) | MCP servers for every agent (installed by `import`) |
-| [blink.cmp](https://github.com/saghen/blink.cmp) | `@` and `/` completion in the composer |
-| [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) | A rendered transcript |
-| [lualine.nvim](https://github.com/nvim-lualine/lualine.nvim) | Agent, model, mode and status, clickable |
-| [edgy.nvim](https://github.com/folke/edgy.nvim) | Docks the sidebar |
+| Plugin | Purpose |
+| --- | --- |
+| [snacks.nvim](https://github.com/folke/snacks.nvim) | Pickers and prompts; installed by import |
+| [mcphub.nvim](https://github.com/ravitemer/mcphub.nvim) | Shared MCP servers; installed by import |
+| [blink.cmp](https://github.com/saghen/blink.cmp) | Context mentions and slash-command completion |
+| [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) | Rendered transcript |
+| [lualine.nvim](https://github.com/nvim-lualine/lualine.nvim) | Clickable provider, model, mode and status |
+| [edgy.nvim](https://github.com/folke/edgy.nvim) | Sidebar docking |
 | [which-key.nvim](https://github.com/folke/which-key.nvim) | Key hints |
 
 agentic.nvim doesn't suggest edits as you type. For Copilot's next edit suggestions, use [sidekick.nvim](https://github.com/folke/sidekick.nvim) next to it.
 
+## Related projects
+
+- [agentic-indexer](https://github.com/mdudeja/agentic-indexer) — Local-first codebase intelligence over MCP and CLI; powers dependency-ordered review.
+- [agentic-skills](https://github.com/mdudeja/agentic-skills) — Human-in-the-loop engineering workflows, parallel worktrees, issue management and learning-focused Agent Skills.
+
+Both are optional and can be used independently of Neovim.
+
+## Help
+
+Run `:help agentic` for the full in-editor documentation, including installation, commands, configuration, keymaps, worktrees and integrations.
+
+For implementation details, see [docs/architecture.md](docs/architecture.md).
+
 ## Contributing
 
-Issues and pull requests are welcome. Run `make test` and `stylua --check lua` before you send one. [docs/architecture.md](docs/architecture.md) explains how the plugin works and how to try it with the scripted `echo` agent, without an account.
+Issues and pull requests are welcome. Run the tests and formatting checks before submitting:
+
+```bash
+make test
+stylua --check lua
+```
+
+The architecture documentation explains how to test using the scripted `echo` agent without requiring a provider account.
 
 ## License
 
