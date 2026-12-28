@@ -17,6 +17,9 @@ describe("transcript markdown", function()
     local buf = setup()
     assert.are.equal("agentic", vim.bo[buf].filetype)
     assert.is_truthy(vim.treesitter.highlighter.active[buf])
+    -- Before 0.13 the text is only parsed when it is drawn.
+    vim.api.nvim_win_set_buf(0, buf)
+    vim.cmd("redraw!")
     -- `get_captures` is 0.13+; `get_captures_at_pos` before that.
     local ts = vim.treesitter
     ---@diagnostic disable-next-line: deprecated
