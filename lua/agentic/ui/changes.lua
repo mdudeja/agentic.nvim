@@ -376,6 +376,44 @@ local function set_keys(st)
   end, "Close")
 end
 
+--- Keeps the composer's height and place when the list `win` closes. The list
+--- squeezes it, and closing a full-width split leaves a `winfixheight` window
+--- drawn over the one above it (Neovim 0.13.0); setting its height makes
+--- Neovim place it again.
+---@param win integer
+---@param composer integer?
+---@param height integer? the composer's, before the list opened
+local function restore_composer(win, composer, height)
+  if not composer or not height then
+    return
+  end
+  vim.api.nvim_create_autocmd("WinClosed", {
+    pattern = tostring(win),
+    once = true,
+    -- Scheduled: the window is still there during `WinClosed`.
+    callback = vim.schedule_wrap(function()
+      if vim.api.nvim_win_is_valid(composer) then
+        require("agentic.compat").win_set_height(composer, height)
+      end
+    end),
+  })
+end
+
+--- The composer's window and height, when it is a split in this tab.
+---@return integer?
+---@return integer?
+local function composer_split()
+  local win = util.getState().chat_window --[[@as integer?]]
+  if
+    win
+    and vim.api.nvim_win_is_valid(win)
+    and vim.api.nvim_win_get_tabpage(win) == vim.api.nvim_get_current_tabpage()
+    and vim.api.nvim_win_get_config(win).relative == ""
+  then
+    return win, vim.api.nvim_win_get_height(win)
+  end
+end
+
 --- Opens the split, or reuses it when it is in this tab.
 ---@return integer buf
 ---@return integer win
@@ -392,6 +430,7 @@ local function window()
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = "agentic_changes"
+  local composer, height = composer_split()
   local win = vim.api.nvim_open_win(buf, true, {
     split = "below",
     win = -1,
@@ -402,6 +441,7 @@ local function window()
   vim.wo[win].wrap = false
   vim.wo[win].winfixheight = true
   vim.wo[win].winfixbuf = true
+  restore_composer(win, composer, height)
   return buf, win, true
 end
 

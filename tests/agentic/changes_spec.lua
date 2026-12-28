@@ -118,6 +118,31 @@ describe("changes", function()
     vim.fn.delete(root, "rf")
   end)
 
+  it("leaves the sidebar as it was when the list closes", function()
+    local function split(opts)
+      return vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, opts)
+    end
+    local transcript = split({ split = "right", win = 0 })
+    local composer = split({ split = "below", win = transcript, height = 6 })
+    vim.wo[composer].winfixheight = true
+    require("agentic.util").getState().update("chat_window", composer)
+    local function layout()
+      return {
+        transcript = { vim.api.nvim_win_get_position(transcript)[1], vim.api.nvim_win_get_height(transcript) },
+        composer = { vim.api.nvim_win_get_position(composer)[1], vim.api.nvim_win_get_height(composer) },
+      }
+    end
+    local before = layout()
+    for _, close in ipairs({ "q", ":q<CR>" }) do
+      changes.open()
+      wait_for(shown)
+      press(close)
+      vim.wait(50)
+      assert.is_false(shown())
+      assert.same(before, layout())
+    end
+  end)
+
   it("lists the files in reading order with their declarations and tests", function()
     changes.open()
     wait_for(shown)
