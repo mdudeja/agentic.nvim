@@ -4,7 +4,7 @@ local M = {
   minor = 0,
   patch = 1,
   -- vim.text.diff
-  min_nvim = "0.11.0",
+  min_nvim = "0.12.0",
 }
 
 M.string = string.format("%d.%d.%d", M.major, M.minor, M.patch)

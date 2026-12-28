@@ -1,4 +1,4 @@
---- Neovim API differences across the supported versions (0.11+). Uses the
+--- Neovim API differences across the supported versions (0.12+). Uses the
 --- current API where it exists and falls back to the one it replaced.
 ---@class Agentic.compat
 local M = {}

@@ -43,7 +43,7 @@ doesn't handle API keys unless you ask it to (|agentic-secrets|).
 ==============================================================================
 2. REQUIREMENTS AND INSTALL                                  *agentic-install*
 
-- Neovim 0.11 or later.
+- Neovim 0.12 or later.
 - One or more agent CLIs on your `PATH` (see |agentic-intro|). Set
   `providers.<name>.cmd` to start one differently (|agentic-config|).
 - snacks.nvim for pickers and prompts (otherwise |vim.ui.select()| and
