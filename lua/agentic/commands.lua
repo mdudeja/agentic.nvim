@@ -187,6 +187,32 @@ function M.setup()
     end,
   })
 
+  vim.api.nvim_create_user_command("AgenticCommitMessage", function(opts)
+    if not require("agentic.skills").find("commit-message") then
+      local message = "This needs the `commit-message` skill, from github.com/mdudeja/agentic-skills. "
+        .. "Add that repo to `skills.sources`, then pick it in `:AgenticSkills adopt`"
+      return notify(message, vim.log.levels.WARN)
+    end
+    require("agentic.ui.slash").run("commit-message", opts.args)
+  end, { nargs = "*", desc = "Agentic: Draft a commit message (optionally: what to mention)" })
+
+  vim.api.nvim_create_user_command("AgenticDashboard", function(opts)
+    local dashboard = require("agentic.dashboard")
+    if opts.args == "" then
+      dashboard.open()
+    elseif opts.args == "stop" then
+      notify(dashboard.stop() > 0 and "Dashboard stopped" or "No dashboard is running")
+    else
+      notify("Unknown argument: " .. opts.args .. " (only `stop`)", vim.log.levels.WARN)
+    end
+  end, {
+    nargs = "?",
+    desc = "Agentic: Open the issues dashboard in the browser (`stop` stops it)",
+    complete = function()
+      return { "stop" }
+    end,
+  })
+
   vim.api.nvim_create_user_command("AgenticContexts", function()
     local st = util.getState()
     if #(st.contexts or {}) == 0 then

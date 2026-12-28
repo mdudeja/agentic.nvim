@@ -155,7 +155,7 @@ Rebind or disable (`false`) any of these via `composer_keys`. Globally:
 `<leader>as` sessions, `<leader>ap` provider, `<leader>an` new session,
 `<leader>ax` cancel the running turn, `<leader>ad` review, `<leader>ar`
 changes in reading order, `<leader>aD` checkpoints, `<leader>ah` handoff,
-`<leader>aS` stats.
+`<leader>ag` commit message, `<leader>ai` issues dashboard, `<leader>aS` stats.
 
 `:help agentic` has all of this inside Neovim (`:h :AgenticHandoff`,
 `:h agentic-notify`, …).
@@ -286,6 +286,21 @@ initialised workspace (`agentic-indexer init`). Files are read from disk, so
 save your own edits first. In a git worktree the main checkout's setup is
 used, so it needs no `agentic-indexer init`.
 
+### Commit messages and the issues dashboard
+
+Two shortcuts for skills in
+[agentic-skills](https://github.com/mdudeja/agentic-skills). Add that repo to
+`skills.sources` and pick them in `:AgenticSkills adopt` (see [Skills](#handoff-skills-and-secrets)).
+
+- **`:AgenticCommitMessage`** (`<leader>ag`) sends `/commit-message`: the agent
+  drafts a message from the staged changes, or from everything uncommitted when
+  nothing is staged, and leaves the commit to you. Text after the command says
+  what to mention: `:AgenticCommitMessage closes L-007`.
+- **`:AgenticDashboard`** (`<leader>ai`) opens the `issues` skill's dashboard in
+  your browser: what needs you, what is running, and what is ready to build. No
+  agent is involved. It needs Python 3.9 or newer, and stops when you quit Neovim
+  or run `:AgenticDashboard stop`.
+
 ### Commands
 
 | Command | Purpose |
@@ -304,6 +319,8 @@ used, so it needs no `agentic-indexer init`.
 | `:AgenticStats [provider] [days]` | Usage stats: each agent's own stats command where it has one (`opencode stats`, `ccusage` for Claude when installed), the `/usage`-style command to send otherwise, and the tokens logged in this workspace (`.agentic/tokens.jsonl`) per agent and model |
 | `:AgenticHandoff [provider]` | Continue this session's task on another agent (or a fresh session of this one): saves handoff notes to `.agentic/handoffs/`, opens a new session there with the notes attached and the prompt filled in |
 | `:AgenticSkills [sync \| new [name] \| adopt]` | The shared skills and their links into each agent; `sync` creates missing links, `new` creates a skill, `adopt` makes an agent's, a collection's or the repo's skills global |
+| `:AgenticCommitMessage [note]` | Draft a commit message (needs the `commit-message` skill) |
+| `:AgenticDashboard [stop]` | Open the issues dashboard in the browser, or stop it (needs the `issues` skill) |
 | `:AgenticContexts` / `:AgenticClearContexts` | Inspect/clear staged context |
 | `:AgenticReview [sha]` | Review the changes since the latest turn checkpoint, or since the checkpoint `sha` |
 | `:AgenticChanges [rev]` | Changed files in reading order, with the changed declarations and tests to run, since the latest turn or since `rev` (needs `agentic-indexer`) |
@@ -373,6 +390,7 @@ lua/agentic/
   checkpoints.lua     turn checkpoints in the transcript (rollback, review line)
   handoff.lua         :AgenticHandoff
   indexer.lua         runs the agentic-indexer CLI
+  dashboard.lua       :AgenticDashboard (the issues skill's page)
   skills.lua          shared skills directory (sync, new, adopt)
   secrets.lua         secret commands for agents' environments
   notify.lua          turn-end / waiting notifications

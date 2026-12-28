@@ -66,6 +66,39 @@ function M.insert(cmd)
   end
 end
 
+--- Opens the UI and sends `/name args`, without the current file attached. The
+--- prompt is only filled in while the agent can't take it yet, and a draft in
+--- the composer is left alone.
+---@param name string without the leading `/`
+---@param args? string
+function M.run(name, args)
+  local state = util.getState()
+  local chat = require("agentic.ui.chat")
+  local draft = chat.get():_text() ~= ""
+  if not (state.is_visible.main and state.chat_window and vim.api.nvim_win_is_valid(state.chat_window)) then
+    require("agentic.ui.main").get():show()
+  end
+  if draft then
+    return util.notify("The composer has a draft: send or clear it first", vim.log.levels.WARN)
+  end
+  for _, cmd in ipairs(M.list()) do
+    if cmd.name == "$" .. name then -- how Codex lists its skills
+      name = cmd.name
+    end
+  end
+  M.insert({ name = name, description = "" })
+  if args and args ~= "" and state.chat_buffer then
+    vim.api.nvim_buf_set_lines(state.chat_buffer, 0, 1, false, { "/" .. name .. " " .. args })
+  end
+  state.update("auto_context_skip", true)
+  chat.get():_refresh_chip()
+  if state.agent_id and state.session_id and not state.streaming then
+    chat.get():submit()
+  else
+    util.notify(("/%s is filled in: press <CR> once the agent is ready"):format(name))
+  end
+end
+
 --- Opens a picker of the agent's commands.
 function M.pick()
   local list = M.list()

@@ -122,6 +122,29 @@ local function targets()
   return out
 end
 
+--- The directory of the skill called `name`: the shared one, else an agent's
+--- own. With `anywhere`, also one in a collection (`skills.sources`) that isn't
+--- adopted, which no agent has yet.
+---@param name string
+---@param anywhere boolean?
+---@return string?
+function M.find(name, anywhere)
+  local places = { { M.dir(), 1 } }
+  for _, target in ipairs(targets()) do
+    places[#places + 1] = { target.dir, 1 }
+  end
+  for _, source in ipairs(anywhere and options().sources or {}) do
+    places[#places + 1] = { expand(source), COLLECTION_DEPTH }
+  end
+  for _, place in ipairs(places) do
+    for _, skill in ipairs(scan(place[1], place[2])) do
+      if skill.name == name then
+        return skill.path
+      end
+    end
+  end
+end
+
 ---@param path string
 ---@return string? link target, or nil when not a symlink
 local function readlink(path)

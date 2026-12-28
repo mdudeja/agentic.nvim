@@ -314,6 +314,11 @@ agent's skill creator made while you worked in a project:
 Pick one at a time; the picker returns with the rest until you close it. A
 name the shared directory already has is never overwritten.
 
+                                                    *agentic-skills-shortcuts*
+|:AgenticCommitMessage| and |:AgenticDashboard| use the `commit-message` and
+`issues` skills from https://github.com/mdudeja/agentic-skills. Add its
+`skills/` directory to `skills.sources` and adopt them.
+
 A tool can ship its own skill: link its directory into the shared one, e.g. >sh
     ln -s "$(agentic-indexer skill)" ~/.config/agentic/skills/agentic-indexer
 <
@@ -509,6 +514,17 @@ Checkpoints live in git (`refs/agentic/checkpoints`), never in `.agentic/`.
 :AgenticSkills [sync | new [name] | adopt]                    *:AgenticSkills*
     Skills shared by every agent (|agentic-skills|).
 
+:AgenticCommitMessage [note]                          *:AgenticCommitMessage*
+    Draft a commit message from the staged changes, or from everything
+    uncommitted when nothing is staged. `note` says what to mention. The
+    commit is left to you. Needs the `commit-message` skill
+    (|agentic-skills-shortcuts|).
+
+:AgenticDashboard [stop]                                  *:AgenticDashboard*
+    Open the workspace's issues dashboard in the browser. It runs in the
+    background until Neovim exits or `:AgenticDashboard stop`. Needs the
+    `issues` skill (|agentic-skills-shortcuts|) and Python 3.9 or later.
+
 :AgenticStats [provider] [days]                                *:AgenticStats*
     Usage stats (|agentic-stats|).
 
@@ -543,6 +559,8 @@ Checkpoints live in git (`refs/agentic/checkpoints`), never in `.agentic/`.
     `<leader>ar`  changes in reading order
     `<leader>aD`  checkpoints (roll back, review)
     `<leader>ah`  hand off to another agent
+    `<leader>ag`  draft a commit message
+    `<leader>ai`  issues dashboard
     `<leader>aS`  usage stats
 
 `keys` in the config adds more (|agentic-config|). This one opens the composer

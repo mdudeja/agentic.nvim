@@ -85,11 +85,12 @@ function M.setup()
     end,
   })
 
-  -- Stop the agent on exit.
+  -- Stop the agent and the dashboard on exit.
   vim.api.nvim_create_autocmd("VimLeavePre", {
     group = group,
     callback = function()
       require("agentic.acp.agent").stop()
+      require("agentic.dashboard").stop()
     end,
   })
 end

@@ -3,7 +3,9 @@
 :AgenticCheckpoints	agentic.txt	/*:AgenticCheckpoints*
 :AgenticClearContexts	agentic.txt	/*:AgenticClearContexts*
 :AgenticCommands	agentic.txt	/*:AgenticCommands*
+:AgenticCommitMessage	agentic.txt	/*:AgenticCommitMessage*
 :AgenticContexts	agentic.txt	/*:AgenticContexts*
+:AgenticDashboard	agentic.txt	/*:AgenticDashboard*
 :AgenticDeleteSession	agentic.txt	/*:AgenticDeleteSession*
 :AgenticDispose	agentic.txt	/*:AgenticDispose*
 :AgenticHandoff	agentic.txt	/*:AgenticHandoff*
@@ -51,6 +53,7 @@ agentic-secrets	agentic.txt	/*agentic-secrets*
 agentic-sessions	agentic.txt	/*agentic-sessions*
 agentic-skills	agentic.txt	/*agentic-skills*
 agentic-skills-adopt	agentic.txt	/*agentic-skills-adopt*
+agentic-skills-shortcuts	agentic.txt	/*agentic-skills-shortcuts*
 agentic-slash-commands	agentic.txt	/*agentic-slash-commands*
 agentic-stats	agentic.txt	/*agentic-stats*
 agentic-terminal	agentic.txt	/*agentic-terminal*
