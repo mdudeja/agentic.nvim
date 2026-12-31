@@ -163,9 +163,9 @@ function M:_ensure_server()
   end)
 end
 
---- Continues the most recent session agentic started or opened that the
---- agent can load or resume (when `resume_last_session` is on), otherwise
---- creates a new one. Falls back to a new session if continuing fails.
+--- Continues the session last used in agentic that the agent can load or
+--- resume (when `resume_last_session` is on), otherwise creates a new one.
+--- Falls back to a new session if continuing fails.
 --- Sessions that never had a prompt are skipped: there is nothing to continue,
 --- and some agents (Codex) cannot load them at all. Sessions only the agent
 --- knows (e.g. started in its own CLI) are left to the sessions picker.
@@ -187,9 +187,20 @@ function M:start_session()
 
   local sessions = require("agentic.ui.sessions")
   sessions.fetch(function(list)
-    local last = vim.iter(list or {}):find(function(s) ---@param s Agentic.session
-      return s.recorded and not s.archived and s.prompted and sessions.switch_method(s) ~= nil
-    end)
+    -- By agentic's own record, not the agent's `updated`: Claude's is the
+    -- transcript's mtime, which changes for every open session when it exits.
+    local last ---@type Agentic.session?
+    for _, s in ipairs(list or {}) do
+      if
+        s.recorded
+        and not s.archived
+        and s.prompted
+        and sessions.switch_method(s) ~= nil
+        and (not last or (s.used or 0) > (last.used or 0))
+      then
+        last = s
+      end
+    end
     if not last then
       return new_session()
     end

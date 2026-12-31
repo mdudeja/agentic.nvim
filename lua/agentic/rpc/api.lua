@@ -49,7 +49,9 @@ end
 events.on("session_update", function(data)
   local u = data.update or {}
   if data.updateType == "session_info_update" and type(u.title) == "string" and data.sessionId then
-    records.touch(root(), active_provider(), data.sessionId, { title = u.title })
+    -- Being named isn't being used: agents also send titles for idle sessions.
+    local r = records.get(root(), active_provider(), data.sessionId)
+    records.touch(root(), active_provider(), data.sessionId, { title = u.title, updated = r and r.updated })
   end
 end)
 
@@ -355,7 +357,8 @@ end
 ---@field ask_agents boolean? -- also start each other installed agent and ask it (implies `all`)
 
 --- The workspace's sessions, each `{ sessionId, title, updatedAt, provider,
---- prompted, sources }`. The active agent is asked live (`session/list`);
+--- prompted, sources, usedAt }` (`usedAt`: when agentic last opened or prompted
+--- it, nil when only the agent knows it). The active agent is asked live (`session/list`);
 --- other agents' sessions come from agentic's record, or from the agents
 --- themselves with `ask_agents`. User-set titles win.
 ---@param opts Agentic.api.list_opts?
@@ -408,6 +411,7 @@ function M.list_sessions(opts, cb)
       end
       -- Sessions agentic made and never prompted can't always be reopened.
       e.prompted = not r or r.prompted ~= false
+      e.usedAt = r and r.updated
       list[#list + 1] = e
     end
     update("sessions", list)

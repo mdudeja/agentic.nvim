@@ -1197,6 +1197,19 @@ describe("acp backend", function()
       assert.are.equal("My name", api.display_title(sid, "Agent name"))
     end)
 
+    it("lists when agentic last used a session, which a title from the agent doesn't change", function()
+      start_isolated()
+      local sid = new_session()
+      records.touch(root, "echo", sid, { updated = 1000 })
+      require("agentic.acp.events").emit("session_update", {
+        sessionId = sid,
+        updateType = "session_info_update",
+        update = { sessionUpdate = "session_info_update", title = "Named" },
+      })
+      assert.are.equal("Named", records.get(root, "echo", sid).title)
+      assert.are.equal(1000, find(list(), sid).usedAt)
+    end)
+
     it("deletes through the agent, and only the active agent's sessions", function()
       start_isolated()
       local sid = new_session()

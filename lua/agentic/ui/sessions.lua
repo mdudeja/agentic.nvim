@@ -37,6 +37,7 @@ end
 ---@field current boolean
 ---@field prompted boolean -- false when agentic knows it never had a turn
 ---@field recorded boolean -- agentic started or opened it (else only the agent knows it)
+---@field used integer? -- epoch seconds agentic last opened or prompted it
 
 --- The active provider.
 ---@return string
@@ -91,6 +92,7 @@ function M.normalize(raw)
     current = id == state.session_id and provider == active(),
     prompted = raw.prompted ~= false and raw.lastPromptAt ~= vim.NIL,
     recorded = type(raw.sources) == "table" and vim.tbl_contains(raw.sources, "record") or false,
+    used = type(raw.usedAt) == "number" and raw.usedAt or nil,
   }
 end
 

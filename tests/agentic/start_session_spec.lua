@@ -88,6 +88,16 @@ describe("start_session", function()
     assert.are.same({ "load ours" }, calls)
   end)
 
+  it("goes by when agentic last used a session, not the agent's time", function()
+    local main = setup()
+    listed = {
+      { id = "first", name = "first", updatedAt = 300, usedAt = 100, sources = { "agent", "record" } },
+      { id = "last", name = "last", updatedAt = 299, usedAt = 200, sources = { "agent", "record" } },
+    }
+    main:start_session()
+    assert.are.same({ "load last" }, calls)
+  end)
+
   it("creates a session when there is nothing to continue", function()
     local main = setup()
     listed = { { id = "archived", name = "a", archived = true } }

@@ -190,8 +190,8 @@ not in the agent's own CLI. A name you set wins over the agent's later ones.
 Until an agent names a session, its first prompt is the name. To delete
 another agent's session, switch to that agent first.
 
-On startup (`resume_last_session`) only a session agentic started or opened
-is continued; one that fails to open isn't retried.
+On startup (`resume_last_session`) the session you last opened or prompted in
+agentic is continued; one that fails to open isn't retried.
 
 ==============================================================================
 7. REVIEW AND ROLLBACK                                   *agentic-checkpoints*
