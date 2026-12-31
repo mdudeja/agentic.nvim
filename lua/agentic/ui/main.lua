@@ -72,6 +72,7 @@ function M.new(opts)
       vim.wo[winnr].list = false
       vim.wo[winnr].winfixwidth = true
       require("agentic.ui.render").setup_folds(winnr)
+      self:scroll_to_bottom()
     end
   end
 
@@ -277,7 +278,7 @@ function M:_bind_handlers()
 
     if state.main_buffer and vim.api.nvim_buf_is_valid(state.main_buffer) then
       render.session_update(state.main_buffer, update)
-      self2:scroll_to_bottom()
+      require("agentic.ui.follow").update()
     end
   end)
 
@@ -364,19 +365,12 @@ function M:reset_transcript(header)
   vim.api.nvim_buf_set_extmark(bufnr, vim.api.nvim_create_namespace("agentic_render"), 0, 0, {
     line_hl_group = "AgenticUser",
   })
+  self:scroll_to_bottom()
 end
 
+--- Scrolls to the end of the transcript and follows new output from there.
 function M:scroll_to_bottom()
-  local state = util.getState()
-  if
-    state.main_window
-    and vim.api.nvim_win_is_valid(state.main_window)
-    and state.main_buffer
-    and vim.api.nvim_buf_is_valid(state.main_buffer)
-  then
-    local lines = vim.api.nvim_buf_line_count(state.main_buffer)
-    pcall(vim.api.nvim_win_set_cursor, state.main_window, { lines, 0 })
-  end
+  require("agentic.ui.follow").start()
 end
 
 --- Toggle visibility of the whole UI (transcript + composer).

@@ -80,6 +80,9 @@ The transcript is shown as markdown (|agentic-markdown|). In it, `gf` or
 web links. Each turn's `## You` header offers a rollback
 (|agentic-checkpoints|).
 
+The transcript follows new output. Scroll up to read and it stays where you
+are; scroll back to the end (`G`), or send a prompt, and it follows again.
+
 ==============================================================================
 4. CONTEXT                                                   *agentic-context*
 

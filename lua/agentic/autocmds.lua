@@ -55,6 +55,8 @@ function M.setup()
     end,
   })
 
+  require("agentic.ui.follow").setup(group)
+
   -- Track visibility when windows close.
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
