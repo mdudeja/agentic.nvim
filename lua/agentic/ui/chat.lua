@@ -243,6 +243,17 @@ function M:_watch(bufnr)
             end
         end,
     })
+    -- edgy restores an old scroll position when it resizes windows.
+    vim.api.nvim_create_autocmd("WinScrolled", {
+        group = group,
+        callback = function()
+            local win = util.getState().chat_window
+            local size = M.get().opts and M.get().opts.size
+            if win and size and size.max_height and vim.v.event[tostring(win)] then
+                require("agentic.ui.fit").fill(win)
+            end
+        end,
+    })
 end
 
 --- Reads the composer text as a single string.
@@ -421,6 +432,11 @@ function M:_refresh_chip()
 
     -- Keep the statusline's context count in sync.
     pcall(require("agentic.ui.statusline").refresh, "chat")
+
+    -- Last: the chips count towards the height.
+    if self.opts then
+        require("agentic.ui.fit").update(state.chat_window, self.opts)
+    end
 end
 
 --- Sends the current prompt.

@@ -50,6 +50,7 @@ function M.setup()
         local chat = require("agentic.ui.chat").get()
         if state.chat_window and vim.api.nvim_win_is_valid(state.chat_window) then
           chat:resize("chat")
+          require("agentic.ui.fit").refit(state.chat_window, chat.opts)
         end
       end)
     end,

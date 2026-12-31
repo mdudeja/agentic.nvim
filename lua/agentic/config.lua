@@ -7,6 +7,7 @@
 ---@class Agentic.config.win.size
 ---@field width number?
 ---@field height number?
+---@field max_height (number|false)? -- how far the composer grows with its text (splits only); false: it doesn't
 
 ---@alias Agentic.config.provider "copilot" | "opencode" | "gemini" | "codex" | "claude" | "echo"
 ---@alias Agentic.config.win.position "floating" | "top" | "bottom" | "left" | "right" | "topright" | "below"
@@ -117,6 +118,8 @@ local defaults = {
       padding = 1,
       size = {
         height = 0.2,
+        -- Grows with the prompt up to this much of the editor's height.
+        max_height = 0.5,
       },
     },
   },

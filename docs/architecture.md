@@ -77,6 +77,7 @@ lua/agentic/
   ui/
     main.lua          transcript buffer + agent event wiring
     chat.lua          composer/input buffer
+    fit.lua           grows the composer with its text
     follow.lua        whether the transcript scrolls along with new output
     render.lua        session-update → transcript rendering
     markdown.lua      transcript as markdown (tree-sitter, render-markdown.nvim)

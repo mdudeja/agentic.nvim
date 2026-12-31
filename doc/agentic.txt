@@ -601,7 +601,7 @@ with the selection attached and the prompt starting with `/explain-code`: >lua
       views = {                 -- window layout (see below)
         main = { split = "right", padding = 1, size = { width = 0.33 } },
         chat = { anchor = "main", split = "below", padding = 1,
-                 size = { height = 0.2 } },
+                 size = { height = 0.2, max_height = 0.5 } },
       },
       markdown = true,          -- |agentic-markdown|
       auto_context = true,      -- |agentic-auto-context|
@@ -654,6 +654,10 @@ them when present). For floats, set `relative = "editor"` plus `position`
 (`topright`, `right`, `below`, `floating`, ...), `border` and `title` on each
 view; `chat` with `anchor = "main"` and `position = "below"` docks under the
 transcript.
+
+The composer grows with a long prompt, up to `size.max_height` of the editor's
+height, and shrinks back once sent. `max_height = false` keeps it fixed; a
+float always is.
 
 ==============================================================================
 19. INTEGRATIONS                                        *agentic-integrations*

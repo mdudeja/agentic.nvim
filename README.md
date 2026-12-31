@@ -267,7 +267,7 @@ opts = {
   markdown = true,
   views = {
     main = { split = "right", size = { width = 0.33 } },
-    chat = { anchor = "main", split = "below", size = { height = 0.2 } },
+    chat = { anchor = "main", split = "below", size = { height = 0.2, max_height = 0.5 } },
   },
   checkpoints = { keep = 200 }, -- or false
   notify = { when = "unfocused", min_seconds = 30 }, -- or false
