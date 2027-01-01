@@ -12,7 +12,7 @@ result never overtakes the updates streamed before it.
 
 - `acp/jsonrpc.lua`: the stdio connection (requests, responses, notifications).
 - `acp/agent.lua`: start, `initialize` and sign-in; sessions (`new`, `load`,
-  `resume`, `list`, `delete`, `set_title`); prompts and cancelling; config
+  `resume`, `list`, `delete`, `set_title`); prompts, steering and cancelling; config
   options; tool-call tracking.
 - `rpc/api.lua`: the calls the UI makes, each with a `cb(result, err)`.
 
@@ -21,6 +21,13 @@ The agent's `session/update` notifications (`agent_message_chunk`,
 `config_option_update`, `available_commands_update`, …) are rendered into the
 transcript by `lua/agentic/ui/render.lua`. Only the active session's updates
 are shown.
+
+A message sent during a turn goes to the agent with the `_session/steering`
+extension when `initialize` advertises it (`_meta.steering.supported`). Never
+send a second `session/prompt` during a turn: Gemini aborts the running one and
+OpenCode refuses. Other agents' messages, and any the turn didn't take
+(`promptRequired`), wait in `state.queued` and `ui/chat.lua` sends them one per
+turn.
 
 The agent's requests are answered in the editor:
 

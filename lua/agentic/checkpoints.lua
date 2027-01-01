@@ -184,11 +184,13 @@ end
 --- appends a line that opens the review, for each checkout that changed.
 ---@param prompt_row integer? 0-based header row from `render.user_prompt`
 ---@param prompt string the prompt text sent
-function M.after_turn(prompt_row, prompt)
+---@param done? fun() called once everything is in the transcript
+function M.after_turn(prompt_row, prompt, done)
+  done = done or function() end
   M.reload()
   M.list(5, function(list)
     if not list then
-      return
+      return done()
     end
     -- Turns are sequential, so this turn's checkpoint is the newest one with
     -- its prompt (unless a queued prompt already started the next turn).
@@ -203,7 +205,7 @@ function M.after_turn(prompt_row, prompt)
       end
     end
     if not checkpoint then
-      return
+      return done()
     end
 
     local render = require("agentic.ui.render")
@@ -217,12 +219,13 @@ function M.after_turn(prompt_row, prompt)
     api.turn_changes(checkpoint.sha, function(result, err)
       buf = transcript()
       if err or not result or not buf then
-        return
+        return done()
       end
       for _, c in ipairs(result.changed) do ---@cast c Agentic.checkpoint.changed
         local row = render.notice(buf, M.summary(c.files) .. M.place(c) .. " — <CR> to review")
         render.mark(buf, row, { review = c.sha })
       end
+      done()
     end)
   end)
 end

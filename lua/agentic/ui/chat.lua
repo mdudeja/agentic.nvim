@@ -1,10 +1,12 @@
 --- Composer (input) buffer.
 ---
 --- A small editable scratch buffer where the user types a prompt. `<CR>` sends
---- `client/ask` with the staged contexts; `<C-c>` clears staged contexts; `q`
+--- the text with the staged contexts: as a prompt, or during a turn into it
+--- (queued until it ends when the agent can't take it); `<C-c>` clears staged contexts; `q`
 --- in normal mode closes the whole UI. Context picker keymaps are attached via
 --- `agentic.keymaps.attach` (buffer-local to this buffer).
 ---@class Agentic.ui.chat: Agentic.ui.win
+---@field settling boolean? -- a turn ended and its changes are still being worked out
 local M = {}
 M.__index = M
 setmetatable(M, { __index = require("agentic.ui.win") })
@@ -116,6 +118,10 @@ function M:_bind_keys(bufnr)
         end
         M.get():submit()
     end, "Send prompt")
+
+    bind({ "n", "i" }, keys.queue, function()
+        M.get():submit({ queue = true })
+    end, "Send once the running turn ends")
 
     bind({ "n", "i" }, keys.toggle_auto_context, function()
         local state = util.getState()
@@ -402,6 +408,15 @@ function M:_refresh_chip()
         end
     end
 
+    for _, msg in ipairs(state.queued) do
+        local line = "󰔛 queued: " .. msg.text:gsub("%s+", " ")
+        local width = math.min(text_width(), 200)
+        if vim.fn.strdisplaywidth(line) > width then
+            line = vim.fn.strcharpart(line, 0, math.max(width - 1, 0)) .. "…"
+        end
+        below[#below + 1] = { { line, "AgenticHint" } }
+    end
+
     local context = require("agentic.context")
     local contexts = self:_chip_contexts(text)
     local skipped = contexts[1] and contexts[1].auto and state.auto_context_skip
@@ -439,8 +454,133 @@ function M:_refresh_chip()
     end
 end
 
---- Sends the current prompt.
-function M:submit()
+--- A composed message, taken out of the composer.
+---@class Agentic.ui.chat.Message
+---@field text string
+---@field contexts table[] -- everything it carries
+---@field staged table[] -- the contexts picked by hand (to put back in the composer)
+---@field session_id string -- session it was written for
+
+--- Takes the message out of the composer, leaving it empty.
+---@param text string
+---@return Agentic.ui.chat.Message
+function M:_take(text)
+    local state = util.getState()
+    local msg = {
+        text = text,
+        contexts = self:_contexts(text),
+        staged = vim.list_extend({}, state.contexts or {}),
+        session_id = state.session_id,
+    }
+    self:_clear()
+    state.clear_contexts()
+    -- A selection is a one-off; the current file keeps attaching.
+    state.update("current_selection", nil)
+    state.update("auto_context_skip", false)
+    self:_refresh_chip()
+    return msg
+end
+
+--- Puts messages that weren't sent back in the composer, above what is typed
+--- there now.
+---@param messages Agentic.ui.chat.Message[]
+function M:_restore(messages)
+    local state = util.getState()
+    local buf = state.chat_buffer
+    if #messages == 0 or not buf or not vim.api.nvim_buf_is_valid(buf) then
+        return
+    end
+    local texts = {}
+    for _, msg in ipairs(messages) do
+        texts[#texts + 1] = msg.text
+        for _, ctx in ipairs(msg.staged) do
+            state.add_context(ctx)
+        end
+    end
+    local typed = self:_text()
+    if typed ~= "" then
+        texts[#texts + 1] = typed
+    end
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(table.concat(texts, "\n\n"), "\n", { plain = true }))
+    self:_refresh_chip()
+    util.notify("Unsent messages are back in the prompt")
+end
+
+--- Empties the queue into the composer.
+function M:_restore_queued()
+    local state = util.getState()
+    local queued = state.queued
+    state.update("queued", {})
+    self:_restore(queued)
+end
+
+---@param msg Agentic.ui.chat.Message
+function M:_enqueue(msg)
+    local state = util.getState()
+    state.update("queued", vim.list_extend(vim.list_extend({}, state.queued), { msg }))
+    self:_refresh_chip()
+end
+
+--- Sends the next queued message, unless a turn is running (its end calls
+--- this again).
+function M:_send_queued()
+    local state = util.getState()
+    local msg = state.queued[1]
+    if not msg or state.streaming or self.settling then
+        return
+    end
+    if msg.session_id ~= state.session_id then
+        -- The user moved to another session: theirs to decide.
+        return self:_restore_queued()
+    end
+    state.update("queued", vim.list_slice(state.queued, 2))
+    self:_refresh_chip()
+    self:_prompt(msg)
+end
+
+--- Whether `text` starts with one of the agent's slash commands (rather than,
+--- say, a path).
+---@param text string
+---@return boolean
+local function is_command(text)
+    local name = text:match("^/(%S+)")
+    return name ~= nil
+        and vim.iter(util.getState().available_commands or {}):any(function(cmd)
+            return cmd.name == name
+        end)
+end
+
+--- Shows a sent message in the transcript.
+---@param msg Agentic.ui.chat.Message
+---@return integer? row its `## You` header
+local function echo(msg)
+    local main = util.getState().main_buffer
+    if not main or not vim.api.nvim_buf_is_valid(main) then
+        return nil
+    end
+    local row = require("agentic.ui.render").user_prompt(main, msg.text, msg.contexts)
+    require("agentic.ui.main").get():scroll_to_bottom()
+    return row
+end
+
+--- The contexts as sent: `auto` is a local display marker, not part of the
+--- EditorContext schema.
+---@param msg Agentic.ui.chat.Message
+---@return table[]
+local function payload(msg)
+    return vim.tbl_map(function(ctx)
+        local copy = vim.deepcopy(ctx)
+        copy.auto = nil
+        return copy
+    end, msg.contexts)
+end
+
+--- Sends the composer's text: as a prompt or, during a turn, into that turn.
+--- It is queued until the turn ends when `opts.queue` asks for that, when the
+--- agent can't take messages mid-turn, and for slash commands (agents only run
+--- those between turns).
+---@param opts? { queue: boolean? }
+function M:submit(opts)
     local state = util.getState()
     local text = self:_text()
 
@@ -455,7 +595,17 @@ function M:submit()
     end
 
     if state.streaming then
-        util.notify("A turn is already in progress", vim.log.levels.WARN)
+        if not state.session_id or state.turn_session ~= state.session_id then
+            util.notify("A turn is still running in another session", vim.log.levels.WARN)
+            return
+        end
+        local queue = (opts and opts.queue) or is_command(text) or not api.can_steer()
+        local msg = self:_take(text)
+        if queue then
+            self:_enqueue(msg)
+        else
+            self:_steer(msg)
+        end
         return
     end
 
@@ -471,49 +621,71 @@ function M:submit()
         return
     end
 
-    local contexts = self:_contexts(text)
-
-    local prompt_row
-    if state.main_buffer and vim.api.nvim_buf_is_valid(state.main_buffer) then
-        prompt_row = require("agentic.ui.render").user_prompt(state.main_buffer, text, contexts)
-        require("agentic.ui.main").get():scroll_to_bottom()
+    if self.settling and #state.queued > 0 then
+        -- Between two turns: keep the order.
+        self:_enqueue(self:_take(text))
+        return
     end
+    self:_prompt(self:_take(text))
+end
 
-    self:_clear()
-    state.clear_contexts()
-    -- A selection is a one-off; the current file keeps attaching.
-    state.update("current_selection", nil)
-    state.update("auto_context_skip", false)
-    self:_refresh_chip()
+--- Sends a message into the running turn.
+---@param msg Agentic.ui.chat.Message
+function M:_steer(msg)
+    api.steer(msg.text, payload(msg), function(res, err)
+        if err or not res then
+            util.notify("Could not send the message: " .. tostring(err and err.message), vim.log.levels.ERROR)
+            self:_restore({ msg })
+        elseif res.outcome == "withdrawn" then
+            self:_restore({ msg })
+        elseif res.outcome == "promptRequired" then
+            -- The turn ended first, or is at a point where it takes nothing in.
+            self:_enqueue(msg)
+            self:_send_queued()
+        elseif util.getState().session_id == msg.session_id then
+            local row = echo(msg)
+            if row then
+                require("agentic.ui.render").hint(util.getState().main_buffer, row, "  ↳ sent during the turn")
+            end
+        end
+    end)
+end
 
-    -- `auto` is a local display marker, not part of the EditorContext schema.
-    local payload = vim.tbl_map(function(ctx)
-        local copy = vim.deepcopy(ctx)
-        copy.auto = nil
-        return copy
-    end, contexts)
+--- Starts a turn with a message.
+---@param msg Agentic.ui.chat.Message
+function M:_prompt(msg)
+    local prompt_row = echo(msg)
+    self.settling = false
 
-    api.ask(text, payload, function(_, err)
-        -- Ties the turn's checkpoint to its prompt and offers a review of
-        -- what changed (when the server's turnCheckpoint hook is on).
-        require("agentic.checkpoints").after_turn(prompt_row, text)
+    api.ask(msg.text, payload(msg), function(_, err)
         if err then
             util.notify("ask failed: " .. tostring(err.message), vim.log.levels.ERROR)
             local main = util.getState().main_buffer
             if main and vim.api.nvim_buf_is_valid(main) then
                 require("agentic.ui.render").notice(main, "ask failed: " .. tostring(err.message), "error")
             end
+            self:_restore_queued()
         end
-        -- Return focus to the composer for the next prompt.
+        -- Ties the turn's checkpoint to its prompt and offers a review of
+        -- what changed (when checkpoints are on). A queued message waits for
+        -- that, so its turn's changes don't count towards this one's.
+        self.settling = true
+        require("agentic.checkpoints").after_turn(prompt_row, msg.text, function()
+            self.settling = false
+            self:_send_queued()
+        end)
+        -- Return focus to the composer for the next prompt, unless that is
+        -- already waiting.
         local chat_window = util.getState().chat_window
-        if chat_window and vim.api.nvim_win_is_valid(chat_window) then
+        if #util.getState().queued == 0 and chat_window and vim.api.nvim_win_is_valid(chat_window) then
             vim.api.nvim_set_current_win(chat_window)
             vim.cmd("startinsert!")
         end
     end)
 end
 
---- Stops the running turn. The pending `ask` completes once the agent stops.
+--- Stops the running turn; queued messages go back to the composer. The
+--- pending `ask` completes once the agent stops.
 function M:cancel_turn()
     local state = util.getState()
     if not state.streaming then
@@ -528,6 +700,8 @@ function M:cancel_turn()
         if main and vim.api.nvim_buf_is_valid(main) then
             require("agentic.ui.render").notice(main, "turn cancelled", "warn")
         end
+        -- Stopping the agent shouldn't set it off again.
+        self:_restore_queued()
     end)
 end
 

@@ -211,7 +211,8 @@ local defaults = {
 
   -- Composer (prompt buffer) keys. Set any entry to `false` to disable it.
   composer_keys = {
-    submit = { "<CR>", "<C-s>" }, -- normal + insert
+    submit = { "<CR>", "<C-s>" }, -- normal + insert: send; during a turn, into it (or queue, when the agent can't)
+    queue = "<M-q>", -- normal + insert: during a turn, send once it ends
     cycle_mode = "<S-Tab>", -- normal + insert (defers to the completion menu)
     pick_model = "<C-o>", -- normal + insert
     pick_mode = "<M-m>", -- normal + insert

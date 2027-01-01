@@ -311,7 +311,8 @@ function M:_render_welcome()
 
   local rows = {
     { "@", "mention a file, buffer, @selection, @diagnostics…" },
-    { key(keys.submit), "send" },
+    { key(keys.submit), "send (also into a running turn)" },
+    { key(keys.queue), "send once the running turn ends" },
     { key(keys.cancel_turn), "cancel the running turn" },
     { key(keys.toggle_auto_context), "skip the (current) file for one prompt" },
     { key(keys.cycle_mode), "cycle mode" },

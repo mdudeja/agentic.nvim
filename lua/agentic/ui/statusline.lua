@@ -60,7 +60,9 @@ function M.parts.status()
   if not state.server_ready then
     return "○ down"
   elseif state.streaming then
-    return spinner[math.floor(vim.uv.now() / 250) % #spinner + 1] .. " running"
+    return spinner[math.floor(vim.uv.now() / 250) % #spinner + 1]
+      .. " running"
+      .. (#state.queued > 0 and (" · %d queued"):format(#state.queued) or "")
   end
   return "● ready"
 end

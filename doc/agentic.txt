@@ -134,7 +134,8 @@ Pickers (normal mode in the composer)                        *agentic-pickers*
 Composer (modes n and i unless noted):
 
     `<CR>` `<C-s>`  send (`<CR>` accepts a completion item while the menu is
-                  open)
+                  open); during a turn, into it (|agentic-mid-turn|)
+    `<M-q>`         during a turn: send once it ends
     `<C-c>`         cancel the running turn (when idle: clear staged contexts
                   in normal mode, leave insert mode in insert mode)
     `<C-x>`         leave the current file or selection out of the next prompt
@@ -150,6 +151,21 @@ Composer (modes n and i unless noted):
 
 Rebind or disable (`false`) any of them with `composer_keys`
 (|agentic-config|). The transcript and composer windows are 'winfixbuf'.
+
+                                                            *agentic-mid-turn*
+While a turn runs, `<CR>` sends your message into it, e.g. to answer a
+question the agent asked or to correct its course. The agent reads it at its
+next step, usually after the tool call it is running. Its `## You` header says
+`↳ sent during the turn`; it has no checkpoint of its own.
+
+`<M-q>` queues the message instead: it is sent as a prompt of its own once the
+turn ends. Queued messages are listed under the prompt, and sent one per turn.
+`<CR>` queues too when the agent can't take messages mid-turn (Claude Code,
+Codex and OpenCode can), when the turn can't take one right then, and for the
+agent's slash commands.
+
+Cancelling the turn, an error, or moving to another session puts queued
+messages back in the composer instead of sending them.
 
                                                             *agentic-markdown*
 The transcript is highlighted with the markdown tree-sitter parser (code
@@ -635,7 +651,8 @@ with the selection attached and the prompt starting with `/explain-code`: >lua
       },
       handoff = { max_transcript_chars = 60000, max_diff_bytes = 60000 },
       composer_keys = {         -- |agentic-keys|; false disables one
-        submit = { "<CR>", "<C-s>" }, cycle_mode = "<S-Tab>",
+        submit = { "<CR>", "<C-s>" }, queue = "<M-q>",
+        cycle_mode = "<S-Tab>",
         pick_model = "<C-o>", pick_mode = "<M-m>", pick_setting = "<M-o>",
         sessions = "<M-s>", pick_provider = "<M-p>", commands = "/",
         toggle_auto_context = "<C-x>", cancel_turn = "<C-c>",

@@ -19,6 +19,8 @@ local default_state = {
 
   -- runtime
   streaming = false,
+  turn_session = nil,
+  queued = {},
   model = nil,
   mode = nil,
   model_name = nil,
@@ -61,6 +63,8 @@ local default_state = {
 ---@field config_options table[] -- session config options (mode, model, ...)
 ---@field available_commands table[] -- agent-advertised commands for the session
 ---@field streaming boolean -- a prompt turn is in progress
+---@field turn_session string? -- session of the latest turn (the running one while `streaming`)
+---@field queued Agentic.ui.chat.Message[] -- messages to send once the turn ends
 ---@field model string? -- current model (mirrored from config options)
 ---@field mode string? -- current mode (mirrored from config options)
 ---@field model_name string? -- display name of the current model

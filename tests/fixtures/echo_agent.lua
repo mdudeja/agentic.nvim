@@ -7,6 +7,8 @@
 -- ECHO_STUB_DELAY_MS scales every pause (default 30 ms per streamed word).
 -- ECHO_SEED_SESSIONS="id=title,id2=title2" starts with those sessions (in the
 -- agent's cwd), as if made earlier.
+-- ECHO_STEERING: `off` doesn't offer `_session/steering`, `idle` always answers
+-- that no turn is running.
 
 local uv = vim.uv
 local E = vim.empty_dict
@@ -721,6 +723,7 @@ HANDLERS["initialize"] = function()
       promptCapabilities = { image = true, embeddedContext = true },
     },
     agentInfo = { name = "echo", version = "1" },
+    _meta = os.getenv("ECHO_STEERING") ~= "off" and { steering = { supported = true } } or nil,
     authMethods = { { id = "echo-login", name = "Echo login", description = "Pretend to sign in" } },
   }
 end
@@ -728,6 +731,23 @@ end
 HANDLERS["authenticate"] = function()
   _G.ECHO_AUTHED = true
   return {}
+end
+
+HANDLERS["_session/steering"] = function(params)
+  local session = sessions[params.sessionId]
+  if not session then
+    return nil, { code = -32002, message = "Session not found" }
+  end
+  if not session.running or os.getenv("ECHO_STEERING") == "idle" then
+    return { outcome = "promptRequired", reason = "noRunningTurn" }
+  end
+  local text = params.prompt[#params.prompt].text
+  return { outcome = "injected" }, function()
+    update(session, {
+      sessionUpdate = "agent_message_chunk",
+      content = { type = "text", text = "[steered: " .. text .. "]" },
+    })
+  end
 end
 
 HANDLERS["session/new"] = function(params)

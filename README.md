@@ -105,6 +105,8 @@ lualine_x = { { "agentic", item = "model" }, { "agentic", item = "mode" } }
 2. Enter a prompt and press `<CR>`. The last active file is attached automatically, including unsaved content.
 3. When the turn finishes, press `<leader>ad` to review its changes. With agentic-indexer installed, use `<leader>ar` to see the recommended reading order.
 
+You don't have to wait for a turn to finish: press `<CR>` to send a message into it, for example to answer a question or correct its course, or `<M-q>` to queue the message until the turn ends. Claude Code, Codex and OpenCode take messages mid-turn; for other agents, `<CR>` queues too.
+
 To ask about a particular block of code, select it and press `<leader>av`. Press `?` in the composer's normal mode for key hints.
 
 ## Features
@@ -215,7 +217,8 @@ The dashboard and commit-message bindings require the relevant [agentic-skills](
 
 | Key | Mode | Action |
 |---|---|---|
-| `<CR>`, `<C-s>` | n, i | send |
+| `<CR>`, `<C-s>` | n, i | send; during a turn, into that turn |
+| `<M-q>` | n, i | queue: send once the running turn ends |
 | `<C-c>` | n, i | cancel the running turn |
 | `<C-x>` | n, i | leave the current file out of the next prompt |
 | `<S-Tab>` | n, i | next mode |

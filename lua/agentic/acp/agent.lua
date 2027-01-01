@@ -616,6 +616,27 @@ function M.prompt(session_id, blocks, cb)
   M.request("session/prompt", { sessionId = session_id, prompt = blocks }, cb)
 end
 
+--- Whether the agent takes messages into a running turn (the
+--- `_session/steering` extension, advertised in `initialize`'s `_meta`).
+---@return boolean
+function M.can_steer()
+  return vim.tbl_get(S.init or {}, "_meta", "steering", "supported") == true
+end
+
+--- Sends a message into the session's running turn. The result's `outcome` is
+--- `injected`, or `promptRequired` when no turn could take it: the message is
+--- then still ours to send as a prompt.
+---@param session_id string
+---@param blocks table[]
+---@param cb fun(result: table?, err: Agentic.acp.Error?)
+function M.steer(session_id, blocks, cb)
+  M.request("_session/steering", {
+    sessionId = session_id,
+    prompt = blocks,
+    _meta = { steering = { idleBehavior = "promptRequired" } },
+  }, cb)
+end
+
 --- Cancels the session's turn; its open questions are withdrawn (a pending
 --- permission is answered `cancelled`, as ACP requires).
 ---@param session_id string

@@ -268,6 +268,11 @@ function M.delete_session(session_id, cb, provider)
   end
 end
 
+--- The running turn. `held` collects messages for it until its prompt is sent
+--- (a checkpoint is taken first), then is nil.
+---@type { session_id: string, cancelled: boolean, held: fun()[]? }?
+local turn
+
 --- Sends a prompt (with its contexts) to the active session; `cb` runs when
 --- the turn ends.
 ---@param prompt string
@@ -278,6 +283,9 @@ function M.ask(prompt, contexts, cb)
   if not session_id then
     return reply(cb, nil, { message = "No active session" })
   end
+  local this = { session_id = session_id, cancelled = false, held = {} }
+  turn = this
+  update("turn_session", session_id)
   update("streaming", true)
   local r = records.get(root(), active_provider(), session_id)
   -- Until the agent names it, the first prompt is the title.
@@ -294,6 +302,9 @@ function M.ask(prompt, contexts, cb)
   M._checkpoint_turn(session_id, prompt, function()
     require("agentic.acp.content").prompt(prompt, contexts or {}, function(blocks)
       agent.prompt(session_id, blocks, function(res, err)
+        if turn == this then
+          turn = nil
+        end
         update("streaming", false)
         local seconds = (vim.uv.hrtime() - started) / 1e9
         require("agentic.notify").turn_end(seconds, res and res.stopReason, err)
@@ -303,8 +314,58 @@ function M.ask(prompt, contexts, cb)
         require("agentic.stats").on_turn(root(), provider, res, session_id)
         reply(cb, { success = true, stopReason = res.stopReason })
       end)
+      local held = this.held or {}
+      this.held = nil
+      for _, send in ipairs(held) do
+        send()
+      end
     end)
   end)
+end
+
+--- Whether the agent takes messages into a running turn.
+---@return boolean
+function M.can_steer()
+  return agent.can_steer()
+end
+
+--- Sends a message into the running turn. `cb`'s `outcome` is:
+---   * `injected`: the turn has it
+---   * `promptRequired`: no turn could take it, so it should be sent as a prompt
+---   * `withdrawn`: the turn was cancelled before the message reached it
+---@param prompt string
+---@param contexts table[]?
+---@param cb? fun(result: { outcome: "injected"|"promptRequired"|"withdrawn" }?, err: table?)
+function M.steer(prompt, contexts, cb)
+  local this = turn
+  if not this or this.cancelled then
+    return reply(cb, { outcome = "promptRequired" })
+  end
+  local function not_taken()
+    reply(cb, { outcome = this.cancelled and "withdrawn" or "promptRequired" })
+  end
+  local function send()
+    require("agentic.acp.content").prompt(prompt, contexts or {}, function(blocks)
+      if turn ~= this or this.cancelled then
+        return not_taken()
+      end
+      agent.steer(this.session_id, blocks, function(res, err)
+        if err or not res then
+          return reply(cb, nil, err)
+        elseif res.outcome == "promptRequired" then
+          return not_taken()
+        elseif res.outcome == "failed" then
+          return reply(cb, nil, { message = "the agent could not take the message" })
+        end
+        reply(cb, { outcome = "injected" })
+      end)
+    end)
+  end
+  if this.held then
+    table.insert(this.held, send)
+  else
+    send()
+  end
 end
 
 local turns_since_prune = 0
@@ -658,6 +719,9 @@ function M.cancel_turn(session_id, cb)
   session_id = session_id or state.get().session_id
   if not session_id then
     return reply(cb, nil, { message = "No active session" })
+  end
+  if turn and turn.session_id == session_id then
+    turn.cancelled = true
   end
   agent.cancel(session_id)
   reply(cb, { success = true })
